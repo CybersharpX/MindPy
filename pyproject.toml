@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mindpy"
-version = "0.1.4"
+version = "0.2.0"
 description = "A Python AI framework for controlling Minecraft bots"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -45,6 +45,7 @@ dependencies = [
     "typing-extensions>=4.9.0",
     "toml>=0.10.2",
     "numpy>=1.26.0",
+    "cryptography>=42.0.0",
 ]
 
 [project.optional-dependencies]

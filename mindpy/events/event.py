@@ -87,6 +87,13 @@ class EventTypes:
     BOT_DISCONNECTED = "bot.disconnected"
     BOT_RECONNECTING = "bot.reconnecting"
     BOT_ERROR = "bot.error"
+    BOT_SPAWNED = "bot.spawned"
+    BOT_DIED = "bot.died"
+    BOT_POSITION_CHANGED = "bot.position_changed"
+    BOT_HEALTH_CHANGED = "bot.health_changed"
+
+    # Chat (unified alias over PLAYER_CHAT)
+    CHAT_MESSAGE = "chat.message"
     
     # Player events
     PLAYER_JOINED = "player.joined"
