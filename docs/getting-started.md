@@ -19,7 +19,7 @@ pip install mindpy
 ### Development install (latest)
 
 ```bash
-git clone https://github.com/AnujaGajaweera/MindPy.git
+git clone https://github.com/CybersharpX/MindPy.git
 cd MindPy
 pip install -e ".[dev,llm]"
 pre-commit install

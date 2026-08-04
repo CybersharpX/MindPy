@@ -4,7 +4,7 @@
 
 **A Python-first, asyncio-native framework for building intelligent Minecraft bots.**
 
-[![CI](https://github.com/AnujaGajaweera/MindPy/actions/workflows/ci.yml/badge.svg)](https://github.com/AnujaGajaweera/MindPy/actions)
+[![CI](https://github.com/CybersharpX/MindPy/actions/workflows/ci.yml/badge.svg)](https://github.com/CybersharpX/MindPy/actions)
 [![PyPI](https://img.shields.io/pypi/v/mindpy)](https://pypi.org/project/mindpy/)
 [![Python](https://img.shields.io/pypi/pyversions/mindpy)](https://pypi.org/project/mindpy/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -43,7 +43,7 @@ asyncio.run(main())
 
 | Category | Capabilities |
 |---|---|
-| **Protocol** | Asyncio-native MC Java Edition 1.8 → 1.21+, no PyCraft dependency |
+| **Protocol** | Asyncio-native MC Java Edition 1.8 → 1.21+, no external dependency |
 | **Auth** | Offline mode + Microsoft OAuth2 (Device Code Flow) online mode |
 | **World** | numpy `uint16` chunk storage, 3-D spatial entity index |
 | **Navigation** | A* pathfinding (Chebyshev heuristic), waypoints, path smoothing |
@@ -73,7 +73,7 @@ pip install "mindpy[llm]"      # OpenAI, Anthropic, Gemini
 
 **Development install:**
 ```bash
-git clone https://github.com/AnujaGajaweera/MindPy.git
+git clone https://github.com/CybersharpX/MindPy.git
 cd MindPy
 pip install -e ".[dev,llm]"
 pre-commit install
@@ -332,7 +332,7 @@ pytest --cov=mindpy --cov-report=term-missing
 See [CONTRIBUTING.md](CONTRIBUTING.md). PRs are welcome!
 
 ```bash
-git clone https://github.com/AnujaGajaweera/MindPy.git
+git clone https://github.com/CybersharpX/MindPy.git
 cd MindPy
 pip install -e ".[dev]"
 pre-commit install
