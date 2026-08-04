@@ -1,376 +1,677 @@
-# API Documentation
+# MindPy API Reference
 
-This document provides detailed API reference for MindPy components.
+Complete API documentation for MindPy v0.2.0.
 
-## Core Components
+---
 
-### Bot
-
-The main bot class for connecting to and controlling a Minecraft bot.
+## Top-level imports
 
 ```python
-from mindpy import Bot
-
-bot = Bot(
-    host: str = "localhost",
-    port: int = 25565,
-    username: str = "MindPyBot",
-    config: Optional[Config] = None
+from mindpy import (
+    Bot,                  # main bot class
+    BotState,             # in-game state snapshot
+    EventBus,             # event publish/subscribe
+    Event,                # event data model
+    EventTypes,           # standard event type constants
+    EventPriority,        # handler priority enum
+    SubscriptionToken,    # returned by subscribe()
+    handler,              # @handler class-level decorator
+    Config,               # configuration manager
+    Plugin,               # plugin base class
+    PluginManager,        # plugin lifecycle manager
 )
 ```
 
-**Methods:**
+---
 
-- `async connect() -> None`: Connect to the server
-- `async disconnect() -> None`: Disconnect from the server
-- `async run() -> None`: Run the bot main loop
-- `async chat(message: str) -> None`: Send a chat message
-- `is_connected() -> bool`: Check if connected
-- `get_position() -> Position`: Get current position
-- `get_health() -> float`: Get current health
-- `get_hunger() -> float`: Get current hunger
+## `Bot`
 
-### EventBus
-
-Central event bus for component communication.
+The main entry point. Manages connection, event bus, and bot control.
 
 ```python
-from mindpy.events import EventBus
-
-event_bus = EventBus()
+class Bot:
+    def __init__(
+        self,
+        host: str = "localhost",
+        port: int = 25565,
+        username: str = "MindPyBot",
+        password: str | None = None,         # unused, for compat
+        config: Config | None = None,
+        auth_profile: AuthProfile | None = None,  # for online mode
+        protocol_version: int = 765,         # 1.20.4
+        online_mode: bool = False,
+        view_distance: int = 10,
+    ) -> None: ...
 ```
 
-**Methods:**
+### Public attributes
 
-- `subscribe(event_type: str, handler: Callable, priority: EventPriority = EventPriority.NORMAL) -> None`: Subscribe to events
-- `unsubscribe(event_type: str, handler: Callable) -> None`: Unsubscribe from events
-- `async publish(event: Event) -> None`: Publish an event
-- `async wait_for(event_type: str, timeout: float = 10.0) -> Optional[Event]`: Wait for a specific event
+| Attribute | Type | Description |
+|---|---|---|
+| `host` | `str` | Server host |
+| `port` | `int` | Server port |
+| `username` | `str` | Bot username |
+| `state` | `BotState` | Current in-game state |
+| `event_bus` | `EventBus` | The event bus |
+| `plugin_manager` | `PluginManager` | Plugin manager |
+| `config` | `Config` | Active configuration |
+| `protocol_version` | `int` | Minecraft protocol version |
+| `logger` | `Logger` | loguru logger |
 
-### Config
+### Methods
 
-Configuration management supporting multiple formats.
+#### `await bot.connect() → None`
+Open TCP connection, perform the full login sequence (Handshaking → Login → Play), start the event bus worker, and publish `BOT_CONNECTED`.
+
+Raises `ConnectionError` on failure.
+
+#### `await bot.disconnect() → None`
+Close the connection, publish `BOT_DISCONNECTED`, then stop the event bus. Safe to call even if not connected.
+
+#### `await bot.reconnect() → None`
+Exponential-backoff retry loop (up to `max_reconnect_attempts`). Publishes `BOT_RECONNECTING` before each attempt.
+
+#### `await bot.run() → None`
+Block until disconnected. Calls `connect()` first if not already connected. Automatically triggers `reconnect()` if the connection drops.
+
+#### `await bot.chat(message: str) → None`
+Send a chat message. Messages longer than 256 characters are silently truncated. No-op if not connected.
+
+#### `await bot.say(message: str) → None`
+Alias for `chat()`.
+
+#### `await bot.move_to(x, y, z, yaw=0.0, pitch=0.0) → None`
+Send a `PlayerPositionAndLook` serverbound packet. Updates `bot.state` optimistically.
+
+#### `bot.is_connected() → bool`
+`True` if the bot is in the PLAY state.
+
+#### `bot.get_position() → tuple[float, float, float]`
+Returns `(x, y, z)` from `bot.state`.
+
+#### `bot.get_health() → float`
+Returns `bot.state.health`.
+
+#### `bot.get_hunger() → int`
+Returns `bot.state.hunger`.
+
+#### `bot.on(event_type, priority=EventPriority.NORMAL) → Callable`
+Fluent decorator to subscribe a coroutine to an event:
+
+```python
+@bot.on("chat.message", priority=EventPriority.HIGH)
+async def on_chat(event: Event) -> None:
+    print(event.data["raw"])
+```
+
+Wildcards are supported: `"bot.*"`, `"player.*"`.
+
+#### Context manager
+
+```python
+async with Bot("localhost") as bot:
+    await bot.run()
+# connect() called on enter, disconnect() called on exit
+```
+
+---
+
+## `BotState`
+
+```python
+@dataclass
+class BotState:
+    connected: bool = False
+    health: float = 20.0
+    hunger: int = 20
+    saturation: float = 5.0
+    experience: int = 0
+    level: int = 0
+    x: float = 0.0
+    y: float = 64.0
+    z: float = 0.0
+    yaw: float = 0.0
+    pitch: float = 0.0
+    on_ground: bool = True
+    dimension: str = "minecraft:overworld"
+    game_mode: int = 0
+    entity_id: int = -1
+    is_hardcore: bool = False
+
+    @property
+    def position(self) -> tuple[float, float, float]: ...
+```
+
+---
+
+## `EventBus`
+
+```python
+from mindpy.events import EventBus, Event
+
+bus = EventBus()
+await bus.start()   # starts worker task
+await bus.stop()    # drains queue then stops
+```
+
+### Methods
+
+#### `bus.subscribe(event_type, handler, priority=NORMAL) → SubscriptionToken`
+Subscribe `handler` to events matching `event_type`. Wildcards supported (`fnmatch` semantics).
+
+#### `bus.subscribe_wildcard(handler, priority=NORMAL) → SubscriptionToken`
+Subscribe to **all** events (equivalent to `subscribe("*", ...)`).
+
+#### `bus.unsubscribe(event_type, handler) → None`
+Remove a handler.
+
+#### `await bus.publish(event) → None`
+Enqueue an event. If the bus is not running, dispatches inline.
+
+#### `bus.publish_sync(event) → None`
+Thread-safe publish from synchronous code (schedules a task on the running loop).
+
+#### `await bus.wait_for(event_type, timeout=None, predicate=None) → Event`
+Block until a matching event arrives. Raises `asyncio.TimeoutError` if `timeout` expires.
+
+#### `bus.register_handlers(obj) → None`
+Inspect `obj` for methods decorated with `@handler` and subscribe them.
+
+#### `bus.get_handler_count(event_type=None) → int`
+Count registered handlers (optionally filtered by type).
+
+#### `bus.clear() → None`
+Remove all handlers.
+
+---
+
+## `SubscriptionToken`
+
+```python
+token = bus.subscribe("chat.message", handler)
+
+token.cancel()          # unsubscribe
+
+with token:             # context manager
+    ...
+# automatically cancelled on exit
+```
+
+---
+
+## `Event`
+
+```python
+@dataclass
+class Event:
+    event_type: str
+    data: dict[str, Any] = field(default_factory=dict)
+    priority: EventPriority = EventPriority.NORMAL
+    timestamp: datetime = ...     # auto: datetime.now(UTC)
+    event_id: str = ...           # auto: uuid4()
+    source: str = "unknown"
+
+    def get(self, key: str, default=None) -> Any: ...
+    def has(self, key: str) -> bool: ...
+    def to_dict(self) -> dict: ...
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Event": ...
+```
+
+---
+
+## `EventTypes`
+
+Standard event type string constants:
+
+```python
+from mindpy.events.event import EventTypes
+
+# Bot lifecycle
+EventTypes.BOT_CONNECTED        # "bot.connected"
+EventTypes.BOT_DISCONNECTED     # "bot.disconnected"
+EventTypes.BOT_RECONNECTING     # "bot.reconnecting"
+EventTypes.BOT_ERROR            # "bot.error"
+EventTypes.BOT_SPAWNED          # "bot.spawned"
+EventTypes.BOT_DIED             # "bot.died"
+EventTypes.BOT_POSITION_CHANGED # "bot.position_changed"
+EventTypes.BOT_HEALTH_CHANGED   # "bot.health_changed"
+
+# Chat
+EventTypes.CHAT_MESSAGE         # "chat.message"
+EventTypes.PLAYER_CHAT          # "player.chat"  (legacy alias)
+
+# World
+EventTypes.CHUNK_LOADED         # "chunk.loaded"
+EventTypes.CHUNK_UNLOADED       # "chunk.unloaded"
+EventTypes.WORLD_CHANGED        # "world.changed"
+
+# Entities
+EventTypes.ENTITY_SPAWNED       # "entity.spawned"
+EventTypes.ENTITY_DESPAWNED     # "entity.despawned"
+EventTypes.ENTITY_MOVED         # "entity.moved"
+EventTypes.ENTITY_DAMAGED       # "entity.damaged"
+EventTypes.ENTITY_DIED          # "entity.died"
+
+# Players
+EventTypes.PLAYER_JOINED        # "player.joined"
+EventTypes.PLAYER_LEFT          # "player.left"
+EventTypes.PLAYER_DEATH         # "player.death"
+EventTypes.PLAYER_RESPAWN       # "player.respawn"
+
+# Tasks & Goals
+EventTypes.TASK_STARTED         # "task.started"
+EventTypes.TASK_FINISHED        # "task.finished"
+EventTypes.TASK_FAILED          # "task.failed"
+EventTypes.TASK_CANCELLED       # "task.cancelled"
+EventTypes.GOAL_CREATED         # "goal.created"
+EventTypes.GOAL_COMPLETED       # "goal.completed"
+EventTypes.GOAL_FAILED          # "goal.failed"
+
+# AI
+EventTypes.AI_DECISION          # "ai.decision"
+EventTypes.AI_REFLECTION        # "ai.reflection"
+EventTypes.AI_TOOL_CALL         # "ai.tool_call"
+
+# Plugins
+EventTypes.PLUGIN_LOADED        # "plugin.loaded"
+EventTypes.PLUGIN_UNLOADED      # "plugin.unloaded"
+EventTypes.PLUGIN_ERROR         # "plugin.error"
+```
+
+---
+
+## `EventPriority`
+
+```python
+from mindpy.events.event import EventPriority
+
+EventPriority.CRITICAL   # 0 — dispatched first
+EventPriority.HIGH       # 1
+EventPriority.NORMAL     # 2 — default
+EventPriority.LOW        # 3 — dispatched last
+```
+
+---
+
+## Protocol layer
+
+### `ProtocolRegistry`
+
+```python
+from mindpy.protocol.codec import ProtocolRegistry
+
+codec = ProtocolRegistry.get(769)          # exact match
+codec = ProtocolRegistry.get(770)          # fallback to 769
+ProtocolRegistry.supported_versions()     # → [47, 340, 754, 762, 765, 769]
+ProtocolRegistry.is_supported(770)        # → True (via fallback)
+
+# Look up a packet class
+pkt_cls = codec.registry.get(
+    ConnectionState.PLAY,
+    PacketDirection.CLIENTBOUND,
+    0x26,                              # KeepAlive in v769
+)
+```
+
+### `MinecraftConnection`
+
+```python
+from mindpy.protocol.connection import MinecraftConnection
+from mindpy.protocol.codec import ProtocolRegistry
+import mindpy.protocol.versions         # register all versions
+
+codec = ProtocolRegistry.get(765)
+conn = MinecraftConnection("mc.example.com", 25565, 765, codec.registry)
+await conn.connect()
+
+conn.enable_encryption(shared_secret_bytes)
+conn.set_compression(threshold=256)
+conn.set_state(ConnectionState.PLAY)
+conn.start_reading()                    # start background read loop
+
+await conn.send_packet(some_packet)
+await conn.close()
+```
+
+Register per-packet handlers:
+
+```python
+from mindpy.protocol.versions.v769 import KeepAliveClientboundPacket
+
+@conn.on_packet(KeepAliveClientboundPacket)
+async def handle_ka(packet: KeepAliveClientboundPacket) -> None:
+    print(f"KeepAlive ID: {packet.keep_alive_id}")
+
+# or programmatically
+conn.add_handler(KeepAliveClientboundPacket, handle_ka)
+```
+
+### `LoginOrchestrator`
+
+```python
+from mindpy.protocol.login import LoginOrchestrator, LoginError, ServerInfo
+
+orchestrator = LoginOrchestrator(
+    connection=conn,
+    username="Bot",
+    auth_profile=profile,    # None for offline mode
+    online_mode=True,
+)
+
+# Optional: ping first to check version
+info: ServerInfo = await orchestrator.ping()
+print(info.protocol_version, info.version_name, info.latency_ms)
+
+# Login: transitions conn to PLAY state and starts read loop
+await orchestrator.login()
+```
+
+### `MicrosoftAuth`
+
+```python
+from mindpy.protocol.auth import MicrosoftAuth, AuthProfile
+
+async with MicrosoftAuth() as auth:
+    profile: AuthProfile = await auth.device_flow_auth()
+    # Prints a URL + code; sign in within 15 minutes
+
+# profile fields:
+profile.username       # str
+profile.uuid           # str (with hyphens)
+profile.access_token   # str (Minecraft access token)
+```
+
+### `PacketBuffer`
+
+```python
+from mindpy.protocol.types import PacketBuffer, VarInt
+
+# Writing
+buf = PacketBuffer()
+buf.write_varint(123)
+buf.write_string("hello")
+buf.write_double(3.14)
+buf.write_bool(True)
+buf.write_long(99_999_999)
+raw = buf.to_bytes()
+
+# Reading
+buf2 = PacketBuffer(raw)
+val = buf2.read_varint()
+s   = buf2.read_string()
+d   = buf2.read_double()
+b   = buf2.read_bool()
+l   = buf2.read_long()
+
+# VarInt standalone
+encoded = VarInt.encode(300)           # → b'\xac\x02'
+decoded = PacketBuffer(encoded).read_varint()  # → 300
+```
+
+---
+
+## `Config`
 
 ```python
 from mindpy.config import Config
 
-config = Config(config_path: Optional[str] = None)
+cfg = Config("config.yaml")             # load from file
+cfg = Config()                          # defaults only
+
+val = cfg.get("bot.host", "localhost")  # dot-path access
+cfg.set("bot.username", "Agent1")
+cfg.save()
+d = cfg.to_dict()
 ```
 
-**Methods:**
+---
 
-- `get(key: str, default: Any = None) -> Any`: Get a config value
-- `set(key: str, value: Any) -> None`: Set a config value
-- `load(path: str) -> None`: Load config from file
-- `save(path: Optional[str] = None) -> None`: Save config to file
-- `to_dict() -> Dict[str, Any]`: Convert to dictionary
+## `TaskManager` and `BaseTask`
 
-### MemoryManager
+```python
+from mindpy.tasks import TaskManager, BaseTask, TaskData, TaskStatus, TaskPriority
 
-Manages all memory types.
+class MyTask(BaseTask):
+    @property
+    def name(self) -> str: return "my_task"
+
+    @property
+    def description(self) -> str: return "Does something"
+
+    async def execute(self, context) -> str:
+        # ...
+        return TaskStatus.COMPLETED.value
+
+manager = TaskManager(event_bus)
+await manager.start(num_workers=4)
+
+task_id = await manager.submit_task(MyTask())
+await manager.suspend_task(task_id)
+await manager.resume_task(task_id)
+await manager.cancel_task(task_id)
+
+stats = manager.get_statistics()
+await manager.stop()
+```
+
+---
+
+## `GoalManager`
+
+```python
+from mindpy.goals import GoalManager, Goal, GoalStatus, GoalPriority
+
+gm = GoalManager(event_bus)
+
+goal = gm.create_goal(
+    name="Mine Diamonds",
+    description="Mine 10 diamonds",
+    priority=GoalPriority.HIGH,
+)
+
+sub_goals = await gm.decompose_goal(goal.goal_id)
+gm.update_goal_status(goal.goal_id, GoalStatus.IN_PROGRESS)
+tree = gm.get_goal_tree(goal.goal_id)
+pending = gm.get_goals_by_status(GoalStatus.PENDING)
+```
+
+---
+
+## `MemoryManager`
 
 ```python
 from mindpy.memory import MemoryManager
 
-memory_manager = MemoryManager()
+mm = MemoryManager()
+
+# Working memory
+mm.working_memory.add("key", "value")
+mm.working_memory.get("key")
+
+# Long-term memory
+mm.long_term_memory.store_fact("home", (100, 64, 200))
+mm.long_term_memory.get_fact("home")
+
+# Conversation memory
+mm.conversation_memory.add_message(role="user", content="Go mining")
+mm.conversation_memory.get_recent(n=10)
+
+await mm.save_all()
+await mm.load_all()
+stats = mm.get_statistics()
 ```
 
-**Properties:**
+---
 
-- `working_memory: WorkingMemory`: Current context memory
-- `short_term_memory: ShortTermMemory`: Recent events memory
-- `long_term_memory: LongTermMemory`: Persistent facts memory
-- `conversation_memory: ConversationMemory`: Chat history memory
-- `world_memory: WorldMemory`: World state memory
-- `player_memory: PlayerMemory`: Player information memory
-- `task_memory: TaskMemory`: Task history memory
-- `knowledge_base: KnowledgeBase`: Structured knowledge memory
-
-**Methods:**
-
-- `async load_all() -> None`: Load all memories from storage
-- `async save_all() -> None`: Save all memories to storage
-- `async cleanup() -> None`: Clean up expired entries
-- `get_statistics() -> Dict[str, int]`: Get memory statistics
-
-### GoalManager
-
-Manages hierarchical goals.
+## `LLMManager`
 
 ```python
-from mindpy.goals import GoalManager
+from mindpy.llm import LLMManager, LLMMessage
 
-goal_manager = GoalManager(event_bus)
+llm = LLMManager()
+llm.setup_openai(api_key="sk-...", model="gpt-4o")
+llm.setup_anthropic(api_key="sk-ant-...", model="claude-3-5-sonnet-20241022")
+llm.setup_gemini(api_key="AIza...", model="gemini-1.5-pro")
+llm.setup_ollama(base_url="http://localhost:11434", model="llama3")
+
+response = await llm.generate([
+    LLMMessage(role="system", content="You are a Minecraft bot."),
+    LLMMessage(role="user",   content="What should I do?"),
+])
+print(response.content)
 ```
 
-**Methods:**
+---
 
-- `create_goal(name: str, description: str, priority: GoalPriority, **metadata) -> Goal`: Create a goal
-- `get_goal(goal_id: str) -> Optional[Goal]`: Get a goal by ID
-- `async decompose_goal(goal_id: str, context: Optional[Dict] = None) -> List[Goal]`: Decompose a goal
-- `update_goal_status(goal_id: str, status: GoalStatus, error_message: Optional[str] = None) -> bool`: Update goal status
-- `get_goals_by_status(status: GoalStatus) -> List[Goal]`: Get goals by status
-- `get_goal_tree(goal_id: str) -> Dict[str, Any]`: Get goal hierarchy
-
-### TaskManager
-
-Manages task execution.
+## `AIAgent`
 
 ```python
-from mindpy.tasks import TaskManager
+from mindpy.ai import AIAgent, AgentContext
 
-task_manager = TaskManager(event_bus)
-await task_manager.start(num_workers: int = 4)
+agent = AIAgent(
+    llm_manager=llm,
+    tool_registry=None,          # optional
+    system_prompt="You are a Minecraft helper."
+)
+
+ctx = AgentContext(
+    position=(100, 64, 200),
+    health=18.0,
+    inventory=[],
+    nearby_entities=[],
+    chat_history=[],
+)
+
+# Text decision
+text = await agent.decide(ctx, user_message="What now?")
+
+# Tool-calling decision
+tool_calls = await agent.decide_with_tools(ctx, user_message="Mine some wood")
 ```
 
-**Methods:**
+---
 
-- `async start(num_workers: int = 4) -> None`: Start task workers
-- `async stop() -> None`: Stop task workers
-- `async submit_task(task: Task) -> str`: Submit a task
-- `get_task(task_id: str) -> Optional[Task]`: Get a task by ID
-- `async cancel_task(task_id: str) -> bool`: Cancel a task
-- `async suspend_task(task_id: str) -> bool`: Suspend a task
-- `async resume_task(task_id: str) -> bool`: Resume a task
-- `get_statistics() -> Dict[str, int]`: Get task statistics
-
-### InventoryManager
-
-Manages inventory and equipment.
+## `PluginManager` and `Plugin`
 
 ```python
-from mindpy.inventory import InventoryManager
+from mindpy.plugins import Plugin, PluginMetadata, PluginManager
 
-inventory_manager = InventoryManager()
+class MyPlugin(Plugin):
+    @property
+    def metadata(self) -> PluginMetadata:
+        return PluginMetadata(
+            name="my_plugin",
+            version="1.0.0",
+            description="My custom plugin",
+            dependencies=[],
+        )
+
+    async def on_enable(self) -> None:
+        self.event_bus.subscribe("chat.message", self._on_chat)
+
+    async def on_disable(self) -> None:
+        pass
+
+    async def _on_chat(self, event: Event) -> None:
+        print(event.data["raw"])
+
+pm = PluginManager(event_bus)
+await pm.load_plugin(MyPlugin())
+await pm.unload_plugin("my_plugin")
 ```
 
-**Methods:**
+---
 
-- `get_player_inventory() -> Inventory`: Get player inventory
-- `get_equipment(slot: EquipmentSlot) -> Optional[ItemStack]`: Get equipment
-- `set_equipment(slot: EquipmentSlot, item_stack: Optional[ItemStack]) -> None`: Set equipment
-- `equip_item(item_stack: ItemStack, slot: EquipmentSlot) -> bool`: Equip an item
-- `unequip_item(slot: EquipmentSlot) -> Optional[ItemStack]`: Unequip an item
-- `count_item(item_id: str) -> int`: Count items across all inventories
-- `has_item(item_id: str, count: int = 1) -> bool`: Check if has enough items
+## World layer
 
-### MovementController
-
-Controls bot movement.
+### `ChunkManager`
 
 ```python
-from mindpy.navigation import MovementController
+from mindpy.world.chunks import ChunkManager
 
-movement = MovementController()
+cm = ChunkManager()
+state_id = cm.get_block(x=100, y=64, z=200)    # → int (global palette ID)
+cm.set_block(x=100, y=64, z=200, state_id=1)   # 1 = stone
+cm.unload_chunk(chunk_x=6, chunk_z=12)
 ```
 
-**Methods:**
+### `BlockManager`
 
-- `async move_to(target: Position, timeout: float = 30.0) -> bool`: Move to a position
-- `async walk(direction: Tuple[float, float], distance: float) -> None`: Walk in a direction
-- `async jump() -> None`: Jump
-- `async sprint(enabled: bool = True) -> None`: Enable/disable sprinting
-- `async swim(direction: Tuple[float, float, float]) -> None`: Swim
-- `async climb(direction: Tuple[float, float]) -> None`: Climb
-- `async stop() -> None`: Stop movement
-- `get_position() -> Position`: Get current position
+```python
+from mindpy.world.blocks import BlockManager
 
-### PathFinder
+bm = BlockManager(chunk_manager)
+bm.get_block_at(100, 64, 200)
+bm.set_block_at(100, 64, 200, state_id=1)
+```
 
-A* pathfinding implementation.
+### `EntityManager`
+
+```python
+from mindpy.world.entities import EntityManager
+
+em = EntityManager()
+em.spawn_entity(entity_id=42, entity_type="zombie", x=100.0, y=64.0, z=200.0)
+em.move_entity(entity_id=42, x=101.0, y=64.0, z=200.0)
+nearby = em.entities_in_radius(x=100.0, y=64.0, z=200.0, radius=32.0)
+em.despawn_entity(entity_id=42)
+```
+
+### `SpatialIndex`
+
+```python
+from mindpy.world.spatial import SpatialIndex
+
+idx = SpatialIndex(cell_size=16)
+idx.insert(entity_id=1, x=100.0, y=64.0, z=200.0)
+idx.update(entity_id=1, x=101.0, y=64.0, z=200.0)
+idx.remove(entity_id=1)
+nearby = idx.entities_in_radius(x=100.0, y=64.0, z=200.0, radius=32.0)
+```
+
+---
+
+## Navigation
+
+### `PathFinder`
 
 ```python
 from mindpy.navigation import PathFinder
 
-path_finder = PathFinder()
-```
-
-**Methods:**
-
-- `async find_path(start: Position, goal: Position, is_walkable: Optional[Callable] = None, get_neighbors: Optional[Callable] = None) -> List[Position]`: Find a path
-- `smooth_path(path: List[Position]) -> List[Position]`: Smooth a path
-
-### WaypointManager
-
-Manages waypoints.
-
-```python
-from mindpy.navigation import WaypointManager
-
-waypoint_manager = WaypointManager()
-```
-
-**Methods:**
-
-- `add_waypoint(name: str, position: Position, waypoint_type: WaypointType, **metadata) -> Waypoint`: Add a waypoint
-- `get_waypoint(name: str) -> Optional[Waypoint]`: Get a waypoint
-- `remove_waypoint(name: str) -> bool`: Remove a waypoint
-- `find_nearest_waypoint(position: Position, waypoint_type: Optional[WaypointType] = None, max_distance: Optional[float] = None) -> Optional[Waypoint]`: Find nearest waypoint
-- `search_waypoints(query: str) -> List[Waypoint]`: Search waypoints
-
-### CraftingManager
-
-Manages crafting operations.
-
-```python
-from mindpy.crafting import CraftingManager
-
-crafting_manager = CraftingManager()
-```
-
-**Methods:**
-
-- `register_recipe(recipe: Recipe) -> None`: Register a recipe
-- `get_recipe(recipe_id: str) -> Optional[Recipe]`: Get a recipe
-- `get_recipes_for_item(item_id: str) -> List[Recipe]`: Get recipes for an item
-- `async craft(recipe_id: str, inventory: Inventory, count: int = 1) -> bool`: Craft an item
-- `async craft_item(item_id: str, inventory: Inventory, count: int = 1) -> bool`: Craft an item by finding recipe
-
-### LLMManager
-
-Manages LLM providers.
-
-```python
-from mindpy.llm import LLMManager
-
-llm_manager = LLMManager()
-```
-
-**Methods:**
-
-- `register_provider(name: str, provider: LLMProvider) -> None`: Register a provider
-- `get_provider(name: Optional[str] = None) -> Optional[LLMProvider]`: Get a provider
-- `set_default_provider(name: str) -> bool`: Set default provider
-- `async generate(messages: List[LLMMessage], provider: Optional[str] = None, **kwargs) -> LLMResponse`: Generate a response
-- `async generate_stream(messages: List[LLMMessage], provider: Optional[str] = None, **kwargs)`: Generate streaming response
-- `setup_openai(api_key: str, model: str = "gpt-4", **kwargs) -> None`: Setup OpenAI provider
-- `setup_anthropic(api_key: str, model: str = "claude-3-opus-20240229", **kwargs) -> None`: Setup Anthropic provider
-- `setup_gemini(api_key: str, model: str = "gemini-pro", **kwargs) -> None`: Setup Gemini provider
-- `setup_ollama(base_url: str = "http://localhost:11434", model: str = "llama2", **kwargs) -> None`: Setup Ollama provider
-
-### ToolRegistry
-
-Manages AI tools.
-
-```python
-from mindpy.ai import ToolRegistry
-
-tool_registry = ToolRegistry()
-```
-
-**Methods:**
-
-- `register(tool: Tool) -> None`: Register a tool
-- `unregister(tool_name: str) -> bool`: Unregister a tool
-- `get_tool(tool_name: str) -> Optional[Tool]`: Get a tool
-- `get_all_tools() -> List[Tool]`: Get all tools
-- `get_schemas() -> List[Dict[str, Any]]`: Get tool schemas for function calling
-
-### AIAgent
-
-AI decision-making agent.
-
-```python
-from mindpy.ai import AIAgent
-
-ai_agent = AIAgent(llm_manager, tool_registry, system_prompt)
-```
-
-**Methods:**
-
-- `async decide(context: AgentContext, user_message: str = "") -> str`: Make a decision
-- `async decide_with_tools(context: AgentContext, user_message: str = "") -> List[ToolCall]`: Make a decision with tool execution
-- `set_system_prompt(prompt: str) -> None`: Set system prompt
-- `clear_history() -> None`: Clear conversation history
-- `get_history() -> List[LLMMessage]`: Get conversation history
-
-## Data Models
-
-### Event
-
-```python
-from mindpy.events import Event, EventPriority
-
-event = Event(
-    event_type: str,
-    data: Dict[str, Any],
-    source: str,
-    priority: EventPriority = EventPriority.NORMAL
+pf = PathFinder()
+path = await pf.find_path(
+    start=(100, 64, 200),
+    goal=(150, 64, 250),
+    is_walkable=lambda pos: True,   # optional override
 )
+smooth = pf.smooth_path(path)
 ```
 
-### Goal
+### `WaypointManager`
 
 ```python
-from mindpy.goals import Goal, GoalStatus, GoalPriority
+from mindpy.navigation import WaypointManager, WaypointType
 
-goal = Goal(
-    name: str,
-    description: str = "",
-    priority: GoalPriority = GoalPriority.NORMAL,
-    parent_goal_id: Optional[str] = None,
-    **metadata
-)
+wm = WaypointManager()
+wm.add_waypoint("home", (100, 64, 200), WaypointType.LOCATION)
+wp = wm.get_waypoint("home")
+nearest = wm.find_nearest_waypoint((110, 64, 210), max_distance=50.0)
+wm.remove_waypoint("home")
 ```
 
-### Task
+---
 
-```python
-from mindpy.tasks import Task, TaskStatus, TaskPriority
+## Enums quick-reference
 
-task = Task(
-    task_type: str,
-    description: str = "",
-    priority: TaskPriority = TaskPriority.NORMAL,
-    **metadata
-)
-```
-
-### ItemStack
-
-```python
-from mindpy.inventory import ItemStack
-
-stack = ItemStack(
-    item_id: str,
-    count: int = 1,
-    max_count: int = 64,
-    display_name: str = "",
-    nbt: Optional[Dict] = None
-)
-```
-
-### Position
-
-```python
-from mindpy.navigation import Position
-
-position = Position(x: float, y: float, z: float)
-```
-
-## Enums
-
-### GoalStatus
-
-- `PENDING`: Goal is pending
-- `IN_PROGRESS`: Goal is in progress
-- `COMPLETED`: Goal is completed
-- `FAILED`: Goal failed
-- `ABORTED`: Goal was aborted
-- `BLOCKED`: Goal is blocked
-
-### TaskStatus
-
-- `PENDING`: Task is pending
-- `RUNNING`: Task is running
-- `SUSPENDED`: Task is suspended
-- `COMPLETED`: Task is completed
-- `FAILED`: Task failed
-- `CANCELLED`: Task was cancelled
-
-### EventPriority
-
-- `CRITICAL`: Highest priority
-- `HIGH`: High priority
-- `NORMAL`: Normal priority
-- `LOW`: Low priority
+| Enum | Values |
+|---|---|
+| `EventPriority` | `CRITICAL(0)` `HIGH(1)` `NORMAL(2)` `LOW(3)` |
+| `ConnectionState` | `HANDSHAKING` `STATUS` `LOGIN` `CONFIGURATION` `PLAY` |
+| `PacketDirection` | `CLIENTBOUND` `SERVERBOUND` |
+| `GoalStatus` | `PENDING` `IN_PROGRESS` `COMPLETED` `FAILED` `ABORTED` `BLOCKED` |
+| `GoalPriority` | `CRITICAL` `HIGH` `NORMAL` `LOW` |
+| `TaskStatus` | `PENDING` `RUNNING` `SUSPENDED` `COMPLETED` `FAILED` `CANCELLED` |
+| `TaskPriority` | `CRITICAL` `HIGH` `NORMAL` `LOW` |
+| `WaypointType` | `LOCATION` `BASE` `RESOURCE` `DANGER` `CUSTOM` |

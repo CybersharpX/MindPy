@@ -1,429 +1,392 @@
 # Plugin Development Guide
 
-This guide covers how to create plugins for MindPy to extend its functionality.
+Plugins are the primary extension mechanism in MindPy. They let you package custom behaviors, event handlers, and new capabilities into self-contained, reusable modules with automatic discovery and lifecycle management.
 
-## Plugin Basics
+---
 
-A plugin is a Python module that extends MindPy's capabilities. Plugins can:
-- Add new commands
-- Respond to events
-- Provide new skills
-- Integrate with external services
-- Modify bot behavior
-
-## Creating a Plugin
-
-### Basic Plugin Structure
+## Quick start
 
 ```python
 from mindpy.plugins import Plugin, PluginMetadata
-from mindpy.events import Event, EventTypes
-from mindpy.logging import get_logger
+from mindpy.events import Event
 
-class MyPlugin(Plugin):
-    """A simple example plugin."""
-    
+class GreeterPlugin(Plugin):
+    """Says hello to every player who joins."""
+
     @property
-    def metadata(self):
-        """Return plugin metadata."""
+    def metadata(self) -> PluginMetadata:
         return PluginMetadata(
-            name="my_plugin",
+            name="greeter",
             version="1.0.0",
-            description="My custom plugin",
-            author="Your Name",
-            dependencies=[]
+            description="Greet players when they join",
+            author="You",
+            dependencies=[],
         )
-    
-    async def on_enable(self):
-        """Called when the plugin is enabled."""
-        self._logger = get_logger(__name__)
-        self._logger.info("MyPlugin enabled!")
-        
-        # Subscribe to events
-        self._event_bus.subscribe(
-            EventTypes.BOT_CONNECTED,
-            self._on_bot_connected
+
+    async def on_enable(self) -> None:
+        """Called when the plugin is loaded. Subscribe to events here."""
+        self._token = self.event_bus.subscribe(
+            "player.joined", self._on_player_join
         )
-    
-    async def on_disable(self):
-        """Called when the plugin is disabled."""
-        self._logger.info("MyPlugin disabled!")
-        
-        # Unsubscribe from events
-        self._event_bus.unsubscribe(
-            EventTypes.BOT_CONNECTED,
-            self._on_bot_connected
-        )
-    
-    async def _on_bot_connected(self, event: Event):
-        """Handle bot connected event."""
-        self._logger.info(f"Bot connected: {event.data}")
+        self.logger.info("Greeter plugin enabled")
+
+    async def on_disable(self) -> None:
+        """Called when the plugin is unloaded. Clean up here."""
+        self._token.cancel()
+        self.logger.info("Greeter plugin disabled")
+
+    async def _on_player_join(self, event: Event) -> None:
+        name = event.data.get("username", "stranger")
+        await self.bot.chat(f"Welcome, {name}! 👋")
 ```
 
-### Plugin Lifecycle
+---
 
-Plugins go through the following lifecycle:
+## `Plugin` base class
 
-1. **Discovery**: Plugin manager finds the plugin
-2. **Loading**: Plugin is loaded and metadata is read
-3. **Dependency Resolution**: Dependencies are checked
-4. **Enabling**: `on_enable()` is called
-5. **Running**: Plugin is active and responding to events
-6. **Disabling**: `on_disable()` is called
-7. **Unloading**: Plugin is removed from memory
-
-## Plugin Dependencies
-
-Plugins can depend on other plugins:
+Every plugin extends `mindpy.plugins.Plugin`:
 
 ```python
-class MyPlugin(Plugin):
+class Plugin(ABC):
+    # Injected by PluginManager after load
+    bot: Bot
+    event_bus: EventBus
+    config: Config
+    logger: Logger
+
     @property
-    def metadata(self):
-        return PluginMetadata(
-            name="my_plugin",
-            version="1.0.0",
-            description="Plugin with dependencies",
-            dependencies=["other_plugin"]
-        )
+    @abstractmethod
+    def metadata(self) -> PluginMetadata: ...
+
+    @abstractmethod
+    async def on_enable(self) -> None: ...
+
+    @abstractmethod
+    async def on_disable(self) -> None: ...
+
+    # Optional hooks
+    async def on_reload(self) -> None:
+        await self.on_disable()
+        await self.on_enable()
 ```
 
-The plugin manager will ensure dependencies are loaded before enabling your plugin.
+---
 
-## Event Handling
-
-### Subscribing to Events
+## `PluginMetadata`
 
 ```python
-async def on_enable(self):
-    # Subscribe to specific event type
-    self._event_bus.subscribe(
-        EventTypes.BOT_CONNECTED,
-        self._on_bot_connected
-    )
-    
-    # Subscribe with wildcard
-    self._event_bus.subscribe(
-        "bot.*",
-        self._on_bot_event
-    )
-    
-    # Subscribe with priority
-    self._event_bus.subscribe(
-        EventTypes.CHAT_MESSAGE,
-        self._on_chat,
-        priority=EventPriority.HIGH
-    )
-```
+from mindpy.plugins import PluginMetadata
 
-### Event Handlers
-
-```python
-async def _on_bot_connected(self, event: Event):
-    """Handle bot connected event."""
-    bot_id = event.data.get("bot_id")
-    self._logger.info(f"Bot {bot_id} connected")
-
-async def _on_chat(self, event: Event):
-    """Handle chat messages."""
-    message = event.data.get("message")
-    sender = event.data.get("sender")
-    
-    # Respond to specific messages
-    if message == "hello":
-        await self._bot.chat(f"Hi {sender}!")
-```
-
-## Adding Commands
-
-Plugins can add custom commands to the CLI:
-
-```python
-async def on_enable(self):
-    # Register command with CLI
-    # This requires integration with the CLI system
-    pass
-```
-
-## Providing Skills
-
-Plugins can provide new skills:
-
-```python
-from mindpy.skills import Skill, SkillResult
-
-class CustomSkill(Skill):
-    @property
-    def name(self):
-        return "custom_skill"
-    
-    @property
-    def description(self):
-        return "A custom skill"
-    
-    async def execute(self, context):
-        # Skill implementation
-        return SkillResult(success=True, message="Skill executed")
-
-async def on_enable(self):
-    # Register skill with skill registry
-    skill = CustomSkill()
-    self._skill_registry.register(skill)
-```
-
-## Configuration
-
-Plugins can have their own configuration:
-
-```python
-async def on_enable(self):
-    # Get plugin-specific config
-    config = self._config.get(f"plugins.{self.metadata.name}", {})
-    
-    # Use config values
-    self._setting = config.get("setting", "default")
-```
-
-Configuration in `config.yaml`:
-
-```yaml
-plugins:
-  my_plugin:
-    setting: value
-```
-
-## Plugin Distribution
-
-### Package Structure
-
-```
-my_mindpy_plugin/
-├── setup.py
-├── README.md
-├── my_mindpy_plugin/
-│   ├── __init__.py
-│   └── plugin.py
-```
-
-### setup.py
-
-```python
-from setuptools import setup, find_packages
-
-setup(
-    name="my-mindpy-plugin",
-    version="1.0.0",
-    packages=find_packages(),
-    entry_points={
-        "mindpy.plugins": [
-            "my_plugin = my_mindpy_plugin.plugin:MyPlugin"
-        ]
-    }
+PluginMetadata(
+    name="my_plugin",           # unique identifier (snake_case)
+    version="1.0.0",            # semver
+    description="Does X",
+    author="You",               # optional
+    dependencies=["other_plugin"],   # list of plugin names to load first
+    min_mindpy_version="0.2.0", # optional version gate
 )
 ```
 
-### Installation
+---
 
-```bash
-pip install my-mindpy-plugin
+## Plugin lifecycle
+
+```
+PluginManager.load_plugin(plugin)
+  │
+  ├─ Inject: bot, event_bus, config, logger
+  ├─ Resolve and load dependencies first
+  └─ Call plugin.on_enable()
+       │
+       ▼
+   [plugin is active]
+       │
+  PluginManager.reload_plugin("name")
+  └─ Call plugin.on_reload()    (default: disable → enable)
+       │
+  PluginManager.unload_plugin("name")
+  └─ Call plugin.on_disable()
 ```
 
-## Best Practices
+Events published during the lifecycle:
 
-### Error Handling
+| Event | When |
+|---|---|
+| `plugin.loaded` | After `on_enable()` succeeds |
+| `plugin.unloaded` | After `on_disable()` succeeds |
+| `plugin.error` | If `on_enable()` or `on_disable()` raises |
 
-Always handle errors gracefully:
+---
+
+## Using `PluginManager`
 
 ```python
-async def _on_event(self, event: Event):
-    try:
-        # Event handling logic
-        pass
-    except Exception as e:
-        self._logger.error(f"Error handling event: {e}")
+from mindpy.plugins import PluginManager
+
+pm = bot.plugin_manager   # already available on Bot
+
+# Load a plugin instance
+await pm.load_plugin(GreeterPlugin())
+
+# Load from a file path (auto-discovery)
+await pm.load_from_file("plugins/greeter.py")
+
+# Load all plugins in a directory
+await pm.load_directory("plugins/")
+
+# Get a running plugin
+greeter = pm.get_plugin("greeter")
+
+# Reload (calls on_disable → on_enable)
+await pm.reload_plugin("greeter")
+
+# Unload
+await pm.unload_plugin("greeter")
+
+# List all loaded plugins
+for name, plugin in pm.list_plugins().items():
+    print(f"{name} v{plugin.metadata.version}")
 ```
 
-### Resource Cleanup
+---
 
-Clean up resources in `on_disable`:
+## Auto-discovery
 
-```python
-async def on_disable(self):
-    # Close connections
-    # Unsubscribe from events
-    # Release resources
-    pass
+MindPy scans the configured `plugins/` directory at startup. Place plugin files there and they will be loaded automatically:
+
+```
+plugins/
+├── greeter.py          # single-file plugin
+├── mining_assistant/   # package plugin
+│   ├── __init__.py     # must export a Plugin subclass
+│   └── utils.py
+└── combat_helper.py
 ```
 
-### Logging
+Single-file plugins must define exactly **one** `Plugin` subclass in the module. Package plugins must export a `Plugin` subclass from `__init__.py`.
 
-Use the logging system:
+---
 
-```python
-self._logger = get_logger(__name__)
-self._logger.info("Info message")
-self._logger.warning("Warning message")
-self._logger.error("Error message")
-```
+## Using the `@handler` decorator
 
-### Performance
-
-Avoid blocking operations:
-
-```python
-# Bad - blocking
-def _on_event(self, event):
-    time.sleep(1)  # Blocks the event loop
-
-# Good - async
-async def _on_event(self, event):
-    await asyncio.sleep(1)  # Non-blocking
-```
-
-## Example Plugins
-
-### Chat Responder Plugin
-
-```python
-from mindpy.plugins import Plugin, PluginMetadata
-from mindpy.events import Event, EventTypes
-from mindpy.logging import get_logger
-
-class ChatResponderPlugin(Plugin):
-    """Plugin that responds to chat messages."""
-    
-    @property
-    def metadata(self):
-        return PluginMetadata(
-            name="chat_responder",
-            version="1.0.0",
-            description="Responds to chat messages"
-        )
-    
-    async def on_enable(self):
-        self._logger = get_logger(__name__)
-        self._event_bus.subscribe(
-            EventTypes.CHAT_MESSAGE,
-            self._on_chat
-        )
-    
-    async def on_disable(self):
-        self._event_bus.unsubscribe(
-            EventTypes.CHAT_MESSAGE,
-            self._on_chat
-        )
-    
-    async def _on_chat(self, event: Event):
-        message = event.data.get("message", "").lower()
-        sender = event.data.get("sender")
-        
-        responses = {
-            "hello": f"Hi {sender}!",
-            "help": "I'm a MindPy bot. Type 'hello' to greet me!",
-            "status": "I'm running normally!"
-        }
-        
-        if message in responses:
-            bot = self._bot_manager.get_bot(event.data.get("bot_id"))
-            if bot:
-                await bot.chat(responses[message])
-```
-
-### Auto-Save Plugin
+For class-based event subscriptions, use the `@handler` decorator and `register_handlers()`:
 
 ```python
 from mindpy.plugins import Plugin, PluginMetadata
-from mindpy.events import Event, EventTypes
-from mindpy.logging import get_logger
-import asyncio
+from mindpy.events import handler, Event
+from mindpy.events.event import EventPriority
 
-class AutoSavePlugin(Plugin):
-    """Plugin that periodically saves bot state."""
-    
+class ChatLogPlugin(Plugin):
     @property
-    def metadata(self):
-        return PluginMetadata(
-            name="auto_save",
-            version="1.0.0",
-            description="Periodically saves bot state"
-        )
-    
-    async def on_enable(self):
-        self._logger = get_logger(__name__)
-        self._save_interval = 300  # 5 minutes
-        self._save_task = asyncio.create_task(self._save_loop())
-    
-    async def on_disable(self):
-        if self._save_task:
-            self._save_task.cancel()
-            try:
-                await self._save_task
-            except asyncio.CancelledError:
-                pass
-    
-    async def _save_loop(self):
-        """Periodically save bot state."""
-        while True:
-            await asyncio.sleep(self._save_interval)
-            await self._save_state()
-    
-    async def _save_state(self):
-        """Save current bot state."""
-        # Save logic here
-        self._logger.info("Bot state saved")
+    def metadata(self) -> PluginMetadata:
+        return PluginMetadata(name="chat_log", version="1.0.0",
+                              description="Log all chat to file")
+
+    async def on_enable(self) -> None:
+        # Register all @handler-decorated methods on self
+        self.event_bus.register_handlers(self)
+
+    async def on_disable(self) -> None:
+        # Unregister all methods registered via register_handlers
+        self.event_bus.unregister_handlers(self)   # if implemented
+        # Or keep SubscriptionTokens and cancel them manually
+
+    @handler("chat.message", priority=EventPriority.LOW)
+    async def on_chat(self, event: Event) -> None:
+        with open("chat.log", "a", encoding="utf-8") as f:
+            f.write(f"{event.timestamp.isoformat()}  {event.data.get('raw', '')}\n")
+
+    @handler("player.joined")
+    async def on_join(self, event: Event) -> None:
+        self.logger.info(f"Player joined: {event.data.get('username')}")
 ```
 
-## Testing Plugins
+---
 
-Test your plugins using pytest:
+## Accessing bot state and sending messages
+
+Plugins have full access to the bot through `self.bot`:
 
 ```python
-import pytest
-from mindpy.plugins import Plugin, PluginMetadata
+async def on_enable(self) -> None:
+    self.event_bus.subscribe("chat.message", self._handle_command)
 
-class TestPlugin(Plugin):
-    @property
-    def metadata(self):
-        return PluginMetadata(
-            name="test_plugin",
-            version="1.0.0"
-        )
+async def _handle_command(self, event: Event) -> None:
+    raw = event.data.get("raw", "")
 
-@pytest.mark.unit
-def test_plugin_enable():
-    """Test plugin enabling."""
-    plugin = TestPlugin()
-    # Mock dependencies
-    # plugin._event_bus = EventBus()
-    # plugin._bot_manager = BotManager()
-    
-    # asyncio.run(plugin.on_enable())
-    # assert plugin.is_enabled()
+    if "!pos" in raw:
+        x, y, z = self.bot.state.position
+        await self.bot.chat(f"Position: ({x:.0f}, {y:.0f}, {z:.0f})")
+
+    elif "!health" in raw:
+        hp = self.bot.state.health
+        food = self.bot.state.hunger
+        await self.bot.chat(f"HP: {hp:.1f}/20  Food: {food}/20")
+
+    elif "!goto" in raw:
+        # Parse coordinates from message
+        parts = raw.split()
+        try:
+            _, x, y, z = parts
+            await self.bot.move_to(float(x), float(y), float(z))
+            await self.bot.chat(f"Moving to ({x}, {y}, {z})")
+        except (ValueError, IndexError):
+            await self.bot.chat("Usage: !goto <x> <y> <z>")
 ```
 
-## Debugging Plugins
+---
 
-Enable debug logging:
+## Plugin configuration
+
+Plugins can read from the shared `Config` via `self.config`:
 
 ```yaml
-logging:
-  level: DEBUG
+# config.yaml
+plugins:
+  greeter:
+    message: "Welcome, {name}! Have fun!"
+    enabled: true
+  chat_log:
+    file: logs/chat.log
 ```
-
-Check plugin status:
 
 ```python
-# In your code
-plugin_manager.list_plugins()
+async def on_enable(self) -> None:
+    self._message = self.config.get(
+        "plugins.greeter.message",
+        "Welcome, {name}!"
+    )
 ```
 
-## Plugin Security
+---
 
-Plugins run with the same privileges as the bot. Be careful with:
+## Publishing custom events
 
-- File system access
-- Network requests
-- System commands
-- Sensitive data
+Plugins can publish their own events for other plugins to consume:
 
-Always validate inputs and sanitize outputs.
+```python
+from mindpy.events import Event
+from mindpy.events.event import EventPriority
+
+# Define your event type as a constant
+PLAYER_GREETED = "greeter.player_greeted"
+
+async def _on_player_join(self, event: Event) -> None:
+    name = event.data.get("username", "stranger")
+    await self.bot.chat(self._message.format(name=name))
+
+    # Notify other plugins
+    await self.event_bus.publish(Event(
+        event_type=PLAYER_GREETED,
+        data={"username": name},
+        source="greeter",
+    ))
+```
+
+---
+
+## Example: full-featured plugin
+
+```python
+"""
+AutoRespawn plugin — automatically respawns the bot when it dies.
+"""
+import asyncio
+from mindpy.plugins import Plugin, PluginMetadata
+from mindpy.events import Event
+
+
+class AutoRespawnPlugin(Plugin):
+    """Respawns the bot automatically after death, with a configurable delay."""
+
+    @property
+    def metadata(self) -> PluginMetadata:
+        return PluginMetadata(
+            name="auto_respawn",
+            version="1.1.0",
+            description="Automatically respawn after death",
+            author="MindPy Team",
+            dependencies=[],
+        )
+
+    async def on_enable(self) -> None:
+        delay = self.config.get("plugins.auto_respawn.delay", 3.0)
+        self._delay = float(delay)
+        self._token = self.event_bus.subscribe("bot.died", self._on_death)
+        self.logger.info(f"AutoRespawn enabled (delay={self._delay}s)")
+
+    async def on_disable(self) -> None:
+        self._token.cancel()
+
+    async def _on_death(self, event: Event) -> None:
+        self.logger.info(f"Bot died — respawning in {self._delay}s")
+        await asyncio.sleep(self._delay)
+        # Send Respawn action (Client Status 0x00)
+        await self.event_bus.publish(Event(
+            event_type="bot.respawn_requested",
+            data={},
+            source="auto_respawn",
+        ))
+        await self.bot.chat("I'm back! ♻️")
+```
+
+---
+
+## Testing plugins
+
+```python
+import asyncio
+import pytest
+from unittest.mock import AsyncMock, MagicMock
+from mindpy.events import EventBus, Event
+
+from plugins.greeter import GreeterPlugin
+
+
+@pytest.mark.asyncio
+async def test_greeter_sends_welcome() -> None:
+    bus = EventBus()
+    await bus.start()
+
+    mock_bot = MagicMock()
+    mock_bot.chat = AsyncMock()
+    mock_bot.state = MagicMock()
+
+    plugin = GreeterPlugin()
+    plugin.bot = mock_bot
+    plugin.event_bus = bus
+    plugin.config = MagicMock()
+    plugin.config.get.return_value = "Welcome, {name}!"
+    plugin.logger = MagicMock()
+
+    await plugin.on_enable()
+
+    # Simulate a player join event
+    await bus.publish(Event(
+        event_type="player.joined",
+        data={"username": "Alice"},
+    ))
+    await asyncio.sleep(0.05)   # let bus worker drain
+
+    mock_bot.chat.assert_called_once()
+    call_arg = mock_bot.chat.call_args[0][0]
+    assert "Alice" in call_arg
+
+    await plugin.on_disable()
+    await bus.stop()
+```
+
+---
+
+## Best practices
+
+| Rule | Why |
+|---|---|
+| Always cancel subscriptions in `on_disable` | Prevents ghost handlers after unload |
+| Use `SubscriptionToken` or `@handler` | Makes cleanup explicit |
+| Read config in `on_enable`, not `__init__` | Ensures config is injected before access |
+| Publish events for side effects | Lets other plugins react without tight coupling |
+| Keep handlers fast | Slow handlers block the event bus worker |
+| Use `asyncio.create_task` for long work | Keeps the handler returning quickly |
+| Respect `min_mindpy_version` | Prevents crashes on older framework versions |
+| Write tests with a mock bot | Catches regressions before shipping |

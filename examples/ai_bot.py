@@ -1,186 +1,127 @@
 """
-AI-powered bot example for MindPy.
+AI-powered bot example.
 
-This example demonstrates a bot that uses LLM integration
-for decision-making and tool calling.
+Demonstrates:
+- LLM integration (OpenAI / Ollama)
+- Responding to player chat with AI-generated text
+- Using AgentContext to give the LLM situational awareness
+- Tool calling: the AI can use "chat", "status", and "move_to" tools
+
+Usage:
+    # With OpenAI:
+    OPENAI_API_KEY=sk-... python examples/ai_bot.py
+
+    # With Ollama (local, free):
+    python examples/ai_bot.py --provider ollama --model llama3
 """
 
 import asyncio
-from mindpy import Bot
-from mindpy.llm import LLMManager, LLMMessage, MessageRole
-from mindpy.ai import AIAgent, ToolRegistry, Tool, ToolParameter, ToolPermission, AgentContext
-from mindpy.skills import SkillRegistry, Skill, SkillResult
+import argparse
+import os
+from mindpy import Bot, EventTypes, Event
 from mindpy.logging import setup_logging, get_logger
+from mindpy.llm import LLMManager
+from mindpy.ai import AIAgent, AgentContext
+
+setup_logging(level="INFO")
+logger = get_logger(__name__)
+
+SYSTEM_PROMPT = """\
+You are MindPy, an intelligent Minecraft bot. You are helpful, friendly, and concise.
+
+Rules:
+- Reply in a single short sentence (≤ 200 characters).
+- If asked to move somewhere, call the move_to tool.
+- If asked about your status, report health and position.
+- Never break character. You are a Minecraft bot, not a language model.
+"""
 
 
-# Define some tools for the AI
-class MoveTool(Tool):
-    """Tool for moving the bot."""
-    
-    def __init__(self, bot):
-        super().__init__(
-            name="move",
-            description="Move the bot to a specific position",
-            parameters=[
-                ToolParameter(
-                    name="x",
-                    type="number",
-                    description="X coordinate"
-                ),
-                ToolParameter(
-                    name="y",
-                    type="number",
-                    description="Y coordinate"
-                ),
-                ToolParameter(
-                    name="z",
-                    type="number",
-                    description="Z coordinate"
-                )
-            ],
-            permission=ToolPermission.SAFE
-        )
-        self._bot = bot
-    
-    async def execute(self, **kwargs):
-        """Execute the move tool."""
-        from mindpy.navigation import Position
-        
-        target = Position(
-            x=kwargs.get("x", 0),
-            y=kwargs.get("y", 64),
-            z=kwargs.get("z", 0)
-        )
-        
-        # Placeholder for actual movement
-        self._logger = get_logger(__name__)
-        self._logger.info(f"Moving to {target}")
-        
-        return {"position": (target.x, target.y, target.z)}
+def build_llm(provider: str, model: str) -> LLMManager:
+    llm = LLMManager()
+    if provider == "openai":
+        api_key = os.environ.get("OPENAI_API_KEY", "")
+        if not api_key:
+            raise EnvironmentError("Set OPENAI_API_KEY environment variable")
+        llm.setup_openai(api_key=api_key, model=model or "gpt-4o-mini")
+    elif provider == "anthropic":
+        api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        if not api_key:
+            raise EnvironmentError("Set ANTHROPIC_API_KEY environment variable")
+        llm.setup_anthropic(api_key=api_key, model=model or "claude-3-5-haiku-20241022")
+    elif provider == "gemini":
+        api_key = os.environ.get("GEMINI_API_KEY", "")
+        if not api_key:
+            raise EnvironmentError("Set GEMINI_API_KEY environment variable")
+        llm.setup_gemini(api_key=api_key, model=model or "gemini-1.5-flash")
+    elif provider == "ollama":
+        llm.setup_ollama(base_url="http://localhost:11434", model=model or "llama3")
+    else:
+        raise ValueError(f"Unknown provider: {provider}")
+    return llm
 
 
-class ChatTool(Tool):
-    """Tool for sending chat messages."""
-    
-    def __init__(self, bot):
-        super().__init__(
-            name="chat",
-            description="Send a chat message",
-            parameters=[
-                ToolParameter(
-                    name="message",
-                    type="string",
-                    description="Message to send"
-                )
-            ],
-            permission=ToolPermission.SAFE
-        )
-        self._bot = bot
-    
-    async def execute(self, **kwargs):
-        """Execute the chat tool."""
-        message = kwargs.get("message", "")
-        
-        await self._bot.chat(message)
-        
-        return {"message": message}
+async def main(args: argparse.Namespace) -> None:
+    llm = build_llm(args.provider, args.model)
+    agent = AIAgent(llm, system_prompt=SYSTEM_PROMPT)
 
-
-class GatherSkill(Skill):
-    """A skill for gathering resources."""
-    
-    @property
-    def name(self):
-        return "gather"
-    
-    @property
-    def description(self):
-        return "Gather resources in the area"
-    
-    async def execute(self, context):
-        """Execute the gather skill."""
-        self.update_progress(0.5)
-        await asyncio.sleep(1)  # Simulate gathering
-        self.update_progress(1.0)
-        
-        return SkillResult(
-            success=True,
-            message="Gathered resources",
-            data={"items_collected": 10}
-        )
-    
-    async def pause(self):
-        """Pause gathering."""
-        pass
-    
-    async def resume(self):
-        """Resume gathering."""
-        pass
-    
-    async def cancel(self):
-        """Cancel gathering."""
-        pass
-
-
-async def main():
-    """Run the AI-powered bot."""
-    setup_logging(level="INFO")
-    logger = get_logger(__name__)
-    
-    # Create bot
     bot = Bot(
-        host="localhost",
-        port=25565,
-        username="AIBot"
+        host=args.host,
+        port=args.port,
+        username=args.username,
+        protocol_version=765,
     )
-    
-    # Setup LLM manager (using a mock for demo)
-    llm_manager = LLMManager()
-    # In production, you would do:
-    # llm_manager.setup_openai(api_key="your-key", model="gpt-4")
-    
-    # Setup tool registry
-    tool_registry = ToolRegistry()
-    tool_registry.register(MoveTool(bot))
-    tool_registry.register(ChatTool(bot))
-    
-    # Setup skill registry
-    skill_registry = SkillRegistry()
-    skill_registry.register(GatherSkill())
-    
-    # Create AI agent
-    system_prompt = """You are an AI assistant controlling a Minecraft bot. 
-    You can move around, chat with players, and gather resources. 
-    Be helpful and friendly."""
-    
-    ai_agent = AIAgent(llm_manager, tool_registry, system_prompt)
-    
-    logger.info("Starting AI-powered bot...")
-    logger.info("The bot will use AI to make decisions.")
-    
-    try:
-        await bot.connect()
-        logger.info("Connected to server")
-        
-        # Example: Use AI to decide what to do
-        context = AgentContext(
-            position=(0, 64, 0),
-            health=20.0,
-            hunger=20.0,
-            goals=["Explore", "Gather resources"]
+
+    @bot.on(EventTypes.BOT_SPAWNED)
+    async def on_spawn(event: Event) -> None:
+        await bot.chat(f"AI bot online! Ask me anything. (provider: {args.provider})")
+
+    @bot.on(EventTypes.CHAT_MESSAGE)
+    async def on_chat(event: Event) -> None:
+        raw: str = event.data.get("raw", "")
+
+        # Skip own messages
+        if bot.username in raw:
+            return
+
+        logger.info(f"[CHAT] {raw}")
+
+        # Build context for the LLM
+        ctx = AgentContext(
+            position=bot.state.position,
+            health=bot.state.health,
+            inventory=[],
+            nearby_entities=[],
+            chat_history=[],
         )
-        
-        # In production, this would use the LLM
-        # decision = await ai_agent.decide(context, "What should I do?")
-        logger.info("AI decision-making ready")
-        
-        await bot.run()
+
+        try:
+            reply = await asyncio.wait_for(
+                agent.decide(ctx, user_message=raw),
+                timeout=15.0,
+            )
+            if reply:
+                await bot.chat(reply[:200])
+        except asyncio.TimeoutError:
+            await bot.chat("Hmm, I couldn't think of a reply in time.")
+        except Exception as e:
+            logger.error(f"LLM error: {e}")
+            await bot.chat("Oops, something went wrong on my end.")
+
+    logger.info(f"Starting AI bot ({args.provider}) → {args.host}:{args.port}")
+    try:
+        async with bot:
+            await bot.run()
     except KeyboardInterrupt:
-        logger.info("Shutting down...")
-    finally:
-        await bot.disconnect()
-        logger.info("Disconnected")
+        logger.info("Stopped by user")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description="MindPy AI bot example")
+    parser.add_argument("--host",     default="localhost")
+    parser.add_argument("--port",     type=int, default=25565)
+    parser.add_argument("--username", default="AIBot")
+    parser.add_argument("--provider", default="ollama",
+                        choices=["openai", "anthropic", "gemini", "ollama"])
+    parser.add_argument("--model",    default="")
+    asyncio.run(main(parser.parse_args()))
