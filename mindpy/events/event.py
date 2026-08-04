@@ -4,7 +4,7 @@ Event base class and related utilities.
 
 from dataclasses import dataclass, field
 from enum import Enum
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict
 from uuid import uuid4
 
@@ -29,7 +29,7 @@ class Event:
     event_type: str
     data: Dict[str, Any] = field(default_factory=dict)
     priority: EventPriority = EventPriority.NORMAL
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     event_id: str = field(default_factory=lambda: str(uuid4()))
     source: str = "unknown"
     
@@ -46,6 +46,35 @@ class Event:
         """Check if event data contains a key."""
         return key in self.data
     
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            'event_type': self.event_type,
+            'data': self.data,
+            'source': self.source,
+            'priority': self.priority.value,
+            'timestamp': self.timestamp.isoformat(),
+            'event_id': self.event_id
+        }
+    
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> 'Event':
+        d = dict(data)
+        if 'priority' in d and isinstance(d['priority'], int):
+            d['priority'] = EventPriority(d['priority'])
+        elif 'priority' in d and isinstance(d['priority'], str):
+            # Fallback if someone serialized enum name
+            try:
+                d['priority'] = EventPriority[d['priority'].upper()]
+            except KeyError:
+                pass
+        if 'timestamp' in d and isinstance(d['timestamp'], str):
+            d['timestamp'] = datetime.fromisoformat(d['timestamp'])
+        
+        # Handle fields gracefully by matching dataclass fields
+        valid_keys = {'event_type', 'data', 'priority', 'timestamp', 'event_id', 'source'}
+        filtered = {k: v for k, v in d.items() if k in valid_keys}
+        return cls(**filtered)
+
     def __repr__(self) -> str:
         return f"Event(type={self.event_type}, id={self.event_id[:8]}, source={self.source})"
 

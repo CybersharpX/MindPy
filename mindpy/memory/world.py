@@ -115,7 +115,7 @@ class WorldMemory(Memory):
         block_info = BlockInfo(
             position=position,
             block_type=block_type,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             metadata=metadata
         )
         return self.add(block_info, "block", importance=0.4)
@@ -159,7 +159,7 @@ class WorldMemory(Memory):
         chunk_info = ChunkInfo(
             chunk_x=chunk_x,
             chunk_z=chunk_z,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             blocks=blocks
         )
         return self.add(chunk_info, "chunk", importance=0.7)
@@ -200,7 +200,7 @@ class WorldMemory(Memory):
         biome_info = BiomeInfo(
             position=position,
             biome_type=biome_type,
-            timestamp=datetime.utcnow()
+            timestamp=datetime.now(timezone.utc)
         )
         return self.add(biome_info, "biome", importance=0.5)
     

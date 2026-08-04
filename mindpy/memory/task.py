@@ -112,7 +112,7 @@ class TaskMemory(Memory):
             task_type=task_type,
             description=description,
             status=TaskStatus.PENDING,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             metadata=metadata
         )
         return self.add(task_record, "task_record", importance=0.8)
@@ -160,9 +160,9 @@ class TaskMemory(Memory):
         task.status = status
         
         if status == TaskStatus.IN_PROGRESS and not task.started_at:
-            task.started_at = datetime.utcnow()
+            task.started_at = datetime.now(timezone.utc)
         elif status in [TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED]:
-            task.completed_at = datetime.utcnow()
+            task.completed_at = datetime.now(timezone.utc)
         
         if result is not None:
             task.result = result

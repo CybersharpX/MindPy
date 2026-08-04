@@ -58,7 +58,7 @@ class ConversationMemory(Memory):
             content = Message(
                 sender=content.get("sender", "unknown"),
                 content=content.get("content", ""),
-                timestamp=datetime.fromisoformat(content.get("timestamp", datetime.utcnow().isoformat())),
+                timestamp=datetime.fromisoformat(content.get("timestamp", datetime.now(timezone.utc).isoformat())),
                 message_type=content.get("message_type", "chat")
             )
         
@@ -99,7 +99,7 @@ class ConversationMemory(Memory):
         message = Message(
             sender=sender,
             content=content,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             message_type=message_type
         )
         return self.add(message, "message", importance=0.5)

@@ -24,9 +24,9 @@ class PlayerInfo:
     
     def __post_init__(self):
         if self.first_seen is None:
-            self.first_seen = datetime.utcnow()
+            self.first_seen = datetime.now(timezone.utc)
         if self.last_seen is None:
-            self.last_seen = datetime.utcnow()
+            self.last_seen = datetime.now(timezone.utc)
         if self.metadata is None:
             self.metadata = {}
 
@@ -116,7 +116,7 @@ class PlayerMemory(Memory):
         
         if existing:
             # Update existing
-            existing.last_seen = datetime.utcnow()
+            existing.last_seen = datetime.now(timezone.utc)
             for key, value in kwargs.items():
                 if hasattr(existing, key):
                     setattr(existing, key, value)
@@ -184,7 +184,7 @@ class PlayerMemory(Memory):
         interaction = PlayerInteraction(
             username=username,
             interaction_type=interaction_type,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             details=details or {}
         )
         return self.add(interaction, "interaction", importance=0.5)
@@ -235,7 +235,7 @@ class PlayerMemory(Memory):
             List of recently seen players
         """
         from datetime import timedelta
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
         
         players = self.get_by_type("player_info")
         recent = [p for p in players if p.content.last_seen >= cutoff]

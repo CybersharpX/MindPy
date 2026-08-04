@@ -30,7 +30,7 @@ class TaskManager:
             event_bus: The event bus for task events
         """
         self._event_bus = event_bus
-        self._tasks: Dict[str, Task] = {}
+        self._tasks: Dict[str, Any] = {}
         self._running_tasks: Dict[str, asyncio.Task] = {}
         self._task_queue: asyncio.Queue = asyncio.Queue()
         self._worker_tasks: List[asyncio.Task] = []
@@ -112,78 +112,80 @@ class TaskManager:
             except Exception as e:
                 self._logger.error(f"Error in worker {worker_name}: {e}")
     
-    async def _execute_task(self, task: Task) -> None:
+    async def _execute_task(self, task: Any) -> None:
         """
         Execute a task.
         
         Args:
             task: The task to execute
         """
-        task.mark_started()
+        task_data = task.data if hasattr(task, 'data') else task
+        task_data.mark_started()
         
         # Publish event
         await self._event_bus.publish(Event(
             event_type=EventTypes.TASK_STARTED,
             data={
-                "task_id": task.task_id,
-                "task_type": task.task_type,
-                "description": task.description
+                "task_id": task_data.task_id,
+                "task_type": task_data.task_type,
+                "description": task_data.description
             },
             source="task_manager"
         ))
         
         try:
-            context = {"task_id": task.task_id}
+            context = {"task_id": task_data.task_id}
             result = await task.execute(context)
             
-            task.mark_completed(result)
+            task_data.mark_completed(result)
             
             # Publish event
             await self._event_bus.publish(Event(
                 event_type=EventTypes.TASK_FINISHED,
                 data={
-                    "task_id": task.task_id,
+                    "task_id": task_data.task_id,
                     "result": result
                 },
                 source="task_manager"
             ))
             
-            self._logger.info(f"Task completed: {task.task_type}")
+            self._logger.info(f"Task completed: {task_data.task_type}")
             
         except Exception as e:
             error_msg = str(e)
-            task.mark_failed(error_msg)
+            task_data.mark_failed(error_msg)
             
             # Publish event
             await self._event_bus.publish(Event(
                 event_type=EventTypes.TASK_FAILED,
                 data={
-                    "task_id": task.task_id,
+                    "task_id": task_data.task_id,
                     "error": error_msg
                 },
                 source="task_manager"
             ))
             
-            self._logger.error(f"Task failed: {task.task_type} - {error_msg}")
+            self._logger.error(f"Task failed: {task_data.task_type} - {error_msg}")
             
             # Retry if possible
-            if task.can_retry():
-                self._logger.info(f"Retrying task {task.task_id} (attempt {task.retry_count})")
-                await self.enqueue_task(task.task_id)
+            if task_data.can_retry():
+                self._logger.info(f"Retrying task {task_data.task_id} (attempt {task_data.retry_count})")
+                await self.enqueue_task(task_data.task_id)
     
-    async def submit_task(self, task: Task) -> str:
+    async def submit_task(self, task: Any) -> str:
         """
         Submit a new task for execution.
         
         Args:
-            task: The task to submit
+            task: The task to submit (BaseTask or TaskData)
             
         Returns:
             Task ID
         """
-        self._tasks[task.task_id] = task
-        await self.enqueue_task(task.task_id)
-        return task.task_id
+        task_id = task.data.task_id if hasattr(task, 'data') else task.task_id
+        self._tasks[task_id] = task
+        await self.enqueue_task(task_id)
+        return task_id
     
     async def enqueue_task(self, task_id: str) -> None:
         """

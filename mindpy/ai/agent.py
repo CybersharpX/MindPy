@@ -76,99 +76,40 @@ You have access to various tools that allow you to interact with the Minecraft w
 
 Always consider the current context, available resources, and potential risks before taking action. Be efficient and prioritize safety."""
     
-    async def decide(
-        self,
-        context: AgentContext,
-        user_message: str = ""
-    ) -> str:
-        """
-        Make a decision based on the current context.
-        
-        Args:
-            context: Current agent context
-            user_message: Optional user message
-            
-        Returns:
-            AI decision/response
-        """
-        # Build messages
+    async def decide(self, context: AgentContext, user_message: str = '') -> str:
+        context_message = f'Current context:\n{self._format_context(context)}'
+
         messages = [
-            LLMMessage(
-                role=MessageRole.SYSTEM,
-                content=self._system_prompt
-            )
+            LLMMessage(role=MessageRole.SYSTEM, content=self._system_prompt),
         ]
-        
-        # Add context
-        context_message = f"Current context:\n{self._format_context(context)}"
-        messages.append(LLMMessage(
-            role=MessageRole.USER,
-            content=context_message
-        ))
-        
-        # Add user message if provided
-        if user_message:
-            messages.append(LLMMessage(
-                role=MessageRole.USER,
-                content=user_message
-            ))
-        
-        # Add conversation history
+        # History comes AFTER system, BEFORE new input
         messages.extend(self._conversation_history)
-        
-        # Generate response
+        # New context is the latest user turn
+        messages.append(LLMMessage(role=MessageRole.USER, content=context_message))
+        if user_message:
+            messages.append(LLMMessage(role=MessageRole.USER, content=user_message))
+
         response = await self._llm_manager.generate(messages)
-        
-        # Add to history
-        self._conversation_history.append(LLMMessage(
-            role=MessageRole.USER,
-            content=context_message
-        ))
-        self._conversation_history.append(LLMMessage(
-            role=MessageRole.ASSISTANT,
-            content=response.content
-        ))
-        
+
+        # Update history with this turn
+        self._conversation_history.append(LLMMessage(role=MessageRole.USER, content=context_message))
+        if user_message:
+            self._conversation_history.append(LLMMessage(role=MessageRole.USER, content=user_message))
+        self._conversation_history.append(LLMMessage(role=MessageRole.ASSISTANT, content=response.content))
+
         return response.content
     
-    async def decide_with_tools(
-        self,
-        context: AgentContext,
-        user_message: str = ""
-    ) -> List[ToolCall]:
-        """
-        Make a decision and execute tools.
-        
-        Args:
-            context: Current agent context
-            user_message: Optional user message
-            
-        Returns:
-            List of tool calls made
-        """
-        # Build messages with tool schemas
+    async def decide_with_tools(self, context: AgentContext, user_message: str = '') -> List[ToolCall]:
+        context_message = f'Current context:\n{self._format_context(context)}'
+
         messages = [
-            LLMMessage(
-                role=MessageRole.SYSTEM,
-                content=self._system_prompt
-            )
+            LLMMessage(role=MessageRole.SYSTEM, content=self._system_prompt),
         ]
-        
-        # Add context
-        context_message = f"Current context:\n{self._format_context(context)}"
-        messages.append(LLMMessage(
-            role=MessageRole.USER,
-            content=context_message
-        ))
-        
-        # Add user message if provided
+        messages.extend(self._conversation_history)
+        messages.append(LLMMessage(role=MessageRole.USER, content=context_message))
         if user_message:
-            messages.append(LLMMessage(
-                role=MessageRole.USER,
-                content=user_message
-            ))
-        
-        # Get tool schemas
+            messages.append(LLMMessage(role=MessageRole.USER, content=user_message))
+
         tool_schemas = self._tool_registry.get_schemas()
         
         # Generate response with function calling

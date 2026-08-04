@@ -133,7 +133,7 @@ class KnowledgeBase(Memory):
             object=obj,
             confidence=confidence,
             source=source,
-            timestamp=datetime.utcnow()
+            timestamp=datetime.now(timezone.utc)
         )
         return self.add(knowledge, "knowledge_entry", importance=0.7)
     

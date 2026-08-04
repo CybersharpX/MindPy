@@ -5,7 +5,7 @@ Manages bot connection, lifecycle, and core functionality.
 """
 
 import asyncio
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Callable
 from dataclasses import dataclass
 
 from mindpy.events import EventBus, Event, EventTypes
@@ -127,17 +127,14 @@ class Bot:
         try:
             self._running = False
             
-            # Stop event bus
-            await self.event_bus.stop()
-            
-            # TODO: Close PyCraft connection
+            # Close PyCraft connection
             if self._connection:
                 await self._connection.close()
                 self._connection = None
-            
+                
             self.state.connected = False
             
-            # Publish disconnected event
+            # Publish disconnected event before stopping bus
             await self.event_bus.publish(Event(
                 event_type=EventTypes.BOT_DISCONNECTED,
                 data={
@@ -148,6 +145,9 @@ class Bot:
                 source="bot"
             ))
             
+            # Stop event bus
+            await self.event_bus.stop()
+            
             self.logger.info("Successfully disconnected from server")
             
         except Exception as e:
@@ -155,36 +155,36 @@ class Bot:
     
     async def reconnect(self) -> None:
         """
-        Attempt to reconnect to the server.
-        
-        Will retry up to max_reconnect_attempts with exponential backoff.
+        Attempt to reconnect to the server with exponential backoff and jitter.
         """
-        if self._reconnect_attempts >= self._max_reconnect_attempts:
-            self.logger.error("Max reconnect attempts reached")
-            return
-        
-        self._reconnect_attempts += 1
-        delay = self._reconnect_delay * (2 ** (self._reconnect_attempts - 1))
-        
-        self.logger.info(f"Reconnecting in {delay}s (attempt {self._reconnect_attempts})")
-        
-        await self.event_bus.publish(Event(
-            event_type=EventTypes.BOT_RECONNECTING,
-            data={
-                "attempt": self._reconnect_attempts,
-                "delay": delay
-            },
-            source="bot"
-        ))
-        
-        await asyncio.sleep(delay)
-        
-        try:
-            await self.disconnect()
-            await self.connect()
-        except Exception as e:
-            self.logger.error(f"Reconnect failed: {e}")
-            await self.reconnect()
+        import random
+        for attempt in range(1, self._max_reconnect_attempts + 1):
+            self._reconnect_attempts = attempt
+            delay = min(self._reconnect_delay * (2 ** (attempt - 1)), 60.0)
+            jitter = delay * 0.1 * (random.random() - 0.5)
+            actual_delay = max(0.0, delay + jitter)
+
+            self.logger.info(f'Reconnecting in {actual_delay:.1f}s (attempt {attempt}/{self._max_reconnect_attempts})')
+
+            await self.event_bus.publish(Event(
+                event_type=EventTypes.BOT_RECONNECTING,
+                data={'attempt': attempt, 'delay': actual_delay},
+                source='bot'
+            ))
+
+            await asyncio.sleep(actual_delay)
+
+            try:
+                if self.state.connected:
+                    await self.disconnect()
+                await self.connect()
+                self._reconnect_attempts = 0
+                return  # Success
+            except Exception as e:
+                self.logger.error(f'Reconnect attempt {attempt} failed: {e}')
+
+        self.logger.error('All reconnect attempts exhausted')
+        await self._handle_connection_error(Exception('max_reconnect_attempts_reached'))
     
     async def _handle_connection_error(self, error: Exception) -> None:
         """
@@ -291,3 +291,40 @@ class Bot:
     
     def __repr__(self) -> str:
         return f"Bot(username={self.username}, host={self.host}, connected={self.state.connected})"
+
+    async def __aenter__(self) -> 'Bot':
+        """Connect when used as async context manager."""
+        await self.connect()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Disconnect when exiting async context manager."""
+        await self.disconnect()
+
+    def on(
+        self,
+        event_type: str,
+        priority: 'EventPriority' = None,
+    ) -> Callable:
+        """
+        Fluent decorator to subscribe a function to a bot event.
+
+        Args:
+            event_type: Event type to listen for (wildcards supported).
+            priority: Optional handler priority.
+
+        Returns:
+            Decorator function.
+
+        Example:
+            @bot.on('player.chat')
+            async def on_chat(event: Event) -> None:
+                print(event.data)
+        """
+        from mindpy.events.event import EventPriority as EP
+        p = priority if priority is not None else EP.NORMAL
+
+        def decorator(fn: Callable) -> Callable:
+            self.event_bus.subscribe(event_type, fn, p)
+            return fn
+        return decorator

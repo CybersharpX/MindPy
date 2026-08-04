@@ -35,12 +35,12 @@ class MemoryEntry:
     importance: float = 1.0
     access_count: int = 0
     last_accessed: Optional[datetime] = None
-    entry_id: str = field(default_factory=lambda: str(hash(datetime.utcnow().timestamp())))
+    entry_id: str = field(default_factory=lambda: str(hash(datetime.now(timezone.utc).timestamp())))
     
     def access(self) -> None:
         """Record an access to this memory entry."""
         self.access_count += 1
-        self.last_accessed = datetime.utcnow()
+        self.last_accessed = datetime.now(timezone.utc)
     
     def update_importance(self, importance: float) -> None:
         """

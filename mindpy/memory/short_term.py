@@ -102,7 +102,7 @@ class ShortTermMemory(Memory):
         Returns:
             Number of entries removed
         """
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         expired_ids = [
             entry_id for entry_id, entry in self._entries.items()
             if now - entry.timestamp > self._max_age

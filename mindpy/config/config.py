@@ -11,6 +11,8 @@ import yaml
 import toml
 from dotenv import load_dotenv
 
+_SENTINEL = object()
+
 
 class Config:
     """
@@ -71,15 +73,23 @@ class Config:
             self._config.update(yaml.safe_load(f) or {})
     
     def _load_json(self, path: Path) -> None:
-        """Load configuration from JSON file."""
-        import json
-        with open(path, 'r') as f:
-            self._config.update(json.load(f))
+        """Load configuration from JSON file using orjson for speed."""
+        import orjson
+        with open(path, 'rb') as f:
+            self._config.update(orjson.loads(f.read()))
     
-    def _load_toml(self, path: Path) -> None:
-        """Load configuration from TOML file."""
-        with open(path, 'r') as f:
-            self._config.update(toml.load(f))
+    try:
+        import tomllib
+        def _load_toml(self, path: Path) -> None:
+            """Load configuration from TOML file."""
+            with open(path, 'rb') as f:
+                self._config.update(tomllib.load(f))
+    except ImportError:
+        import toml
+        def _load_toml(self, path: Path) -> None:
+            """Load configuration from TOML file."""
+            with open(path, 'r') as f:
+                self._config.update(toml.load(f))
     
     def load_dict(self, config: Dict[str, Any]) -> None:
         """
@@ -223,8 +233,8 @@ class Config:
         self.set(key, value)
     
     def __contains__(self, key: str) -> bool:
-        """Check if configuration key exists."""
-        return self.get(key) is not None
+        """Check if configuration key exists (correctly handles falsy values)."""
+        return self.get(key, _SENTINEL) is not _SENTINEL
     
     def __repr__(self) -> str:
         return f"Config(path={self._config_path}, keys={len(self._config)})"

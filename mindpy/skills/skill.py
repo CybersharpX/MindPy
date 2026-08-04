@@ -130,7 +130,7 @@ class Skill(ABC):
         if self._started_at and self._completed_at:
             return (self._completed_at - self._started_at).total_seconds()
         elif self._started_at:
-            return (datetime.utcnow() - self._started_at).total_seconds()
+            return (datetime.now(timezone.utc) - self._started_at).total_seconds()
         return None
     
     def _set_state(self, state: SkillState) -> None:
@@ -143,9 +143,9 @@ class Skill(ABC):
         self._state = state
         
         if state == SkillState.RUNNING and self._started_at is None:
-            self._started_at = datetime.utcnow()
+            self._started_at = datetime.now(timezone.utc)
         elif state in [SkillState.COMPLETED, SkillState.FAILED, SkillState.CANCELLED]:
-            self._completed_at = datetime.utcnow()
+            self._completed_at = datetime.now(timezone.utc)
             self._progress = 1.0 if state == SkillState.COMPLETED else self._progress
     
     def is_running(self) -> bool:

@@ -88,12 +88,12 @@ class Goal:
         """Mark the goal as started."""
         if self.status == GoalStatus.PENDING:
             self.status = GoalStatus.IN_PROGRESS
-            self.started_at = datetime.utcnow()
+            self.started_at = datetime.now(timezone.utc)
     
     def mark_completed(self) -> None:
         """Mark the goal as completed."""
         self.status = GoalStatus.COMPLETED
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
         self.progress = 1.0
     
     def mark_failed(self, error_message: Optional[str] = None) -> None:
@@ -104,13 +104,13 @@ class Goal:
             error_message: Optional error message
         """
         self.status = GoalStatus.FAILED
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
         self.error_message = error_message
     
     def mark_aborted(self) -> None:
         """Mark the goal as aborted."""
         self.status = GoalStatus.ABORTED
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
     
     def mark_blocked(self) -> None:
         """Mark the goal as blocked."""
@@ -134,7 +134,7 @@ class Goal:
         if self.started_at and self.completed_at:
             return (self.completed_at - self.started_at).total_seconds()
         elif self.started_at:
-            return (datetime.utcnow() - self.started_at).total_seconds()
+            return (datetime.now(timezone.utc) - self.started_at).total_seconds()
         return None
     
     def __repr__(self) -> str:

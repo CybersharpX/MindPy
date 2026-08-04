@@ -7,10 +7,11 @@ Provides entity tracking, player tracking, mob tracking, and entity interaction.
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
 from enum import Enum
-from datetime import datetime
+from datetime import datetime, timezone
 
 from mindpy.navigation.movement import Position
 from mindpy.logging import get_logger
+from mindpy.world.spatial import SpatialIndex
 
 
 class EntityType(Enum):
@@ -25,7 +26,7 @@ class EntityType(Enum):
     COW = "cow"
     CHICKEN = "chicken"
     SHEEP = "sheep"
-    VILLAGER = "villillager"
+    VILLAGER = "villager"
     IRON_GOLEM = "iron_golem"
     ITEM = "item"
     EXPERIENCE_ORB = "experience_orb"
@@ -51,9 +52,9 @@ class Entity:
     
     def __post_init__(self):
         if self.first_seen is None:
-            self.first_seen = datetime.utcnow()
+            self.first_seen = datetime.now(timezone.utc)
         if self.last_seen is None:
-            self.last_seen = datetime.utcnow()
+            self.last_seen = datetime.now(timezone.utc)
         
         # Set hostile based on type
         if self.entity_type in [EntityType.ZOMBIE, EntityType.SKELETON, 
@@ -63,7 +64,7 @@ class Entity:
     def update_position(self, new_position: Position) -> None:
         """Update the entity's position."""
         self.position = new_position
-        self.last_seen = datetime.utcnow()
+        self.last_seen = datetime.now(timezone.utc)
     
     def is_alive(self) -> bool:
         """Check if the entity is alive."""
@@ -93,6 +94,7 @@ class EntityManager:
         """Initialize the entity manager."""
         self._entities: Dict[str, Entity] = {}
         self._entities_by_type: Dict[EntityType, List[str]] = {}
+        self._spatial: SpatialIndex[Entity] = SpatialIndex(cell_size=16.0)
         self._logger = get_logger(__name__)
     
     def add_entity(self, entity: Entity) -> None:
@@ -103,6 +105,7 @@ class EntityManager:
             entity: Entity to track
         """
         self._entities[entity.entity_id] = entity
+        self._spatial.insert(entity.entity_id, entity, entity.position.x, entity.position.y, entity.position.z)
         
         if entity.entity_type not in self._entities_by_type:
             self._entities_by_type[entity.entity_type] = []
@@ -123,6 +126,8 @@ class EntityManager:
         entity = self._entities.get(entity_id)
         if not entity:
             return False
+        
+        self._spatial.remove(entity_id)
         
         # Remove from type index
         if entity.entity_type in self._entities_by_type:
@@ -158,6 +163,7 @@ class EntityManager:
         entity = self._entities.get(entity_id)
         if entity:
             entity.update_position(position)
+            self._spatial.insert(entity_id, entity, position.x, position.y, position.z)
             return True
         return False
     
@@ -199,22 +205,18 @@ class EntityManager:
         Returns:
             Nearest entity or None
         """
-        candidates = list(self._entities.values())
+        best_entity = None
+        best_dist_sq = max_distance * max_distance
         
-        if entity_type:
-            candidates = [e for e in candidates if e.entity_type == entity_type]
-        
-        if not candidates:
-            return None
-        
-        # Sort by distance
-        candidates.sort(key=lambda e: e.distance_to(position))
-        
-        nearest = candidates[0]
-        if nearest.distance_to(position) <= max_distance:
-            return nearest
-        
-        return None
+        for entity in self._spatial.query_sphere(position.x, position.y, position.z, max_distance):
+            if entity_type and entity.entity_type != entity_type:
+                continue
+            dist_sq = (entity.position.x - position.x)**2 + (entity.position.y - position.y)**2 + (entity.position.z - position.z)**2
+            if dist_sq < best_dist_sq:
+                best_dist_sq = dist_sq
+                best_entity = entity
+                
+        return best_entity
     
     def find_entities_in_radius(
         self,
@@ -233,16 +235,12 @@ class EntityManager:
         Returns:
             List of entities
         """
-        entities = []
-        
-        for entity in self._entities.values():
+        results = []
+        for entity in self._spatial.query_sphere(position.x, position.y, position.z, radius):
             if entity_type and entity.entity_type != entity_type:
                 continue
-            
-            if entity.distance_to(position) <= radius:
-                entities.append(entity)
-        
-        return entities
+            results.append(entity)
+        return results
     
     def get_entity_count(self) -> int:
         """Get the total number of tracked entities."""
@@ -271,7 +269,7 @@ class EntityManager:
             Number of entities removed
         """
         from datetime import timedelta
-        cutoff = datetime.utcnow() - timedelta(seconds=max_age_seconds)
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
         
         to_remove = [
             eid for eid, entity in self._entities.items()
@@ -287,6 +285,7 @@ class EntityManager:
         """Clear all entities."""
         self._entities.clear()
         self._entities_by_type.clear()
+        self._spatial.clear()
     
     def __repr__(self) -> str:
         return f"EntityManager(entities={self.get_entity_count()})"

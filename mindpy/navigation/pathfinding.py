@@ -8,6 +8,7 @@ from typing import List, Tuple, Optional, Callable, Set, Dict
 from dataclasses import dataclass, field
 from heapq import heappush, heappop
 import math
+import asyncio
 
 from mindpy.navigation.movement import Position
 from mindpy.logging import get_logger
@@ -17,38 +18,41 @@ from mindpy.logging import get_logger
 class PathNode:
     """
     A node in the pathfinding graph.
-    
-    Represents a position in the world with pathfinding costs.
+
+    The sort_index field (f_cost = g + h) must be first so that
+    heapq uses it for comparisons, enabling correct A* priority queue behaviour.
     """
-    position: Position
-    g_cost: float = field(default=float('inf'))  # Cost from start
-    h_cost: float = field(default=0.0)  # Heuristic to goal
-    f_cost: float = field(default=float('inf'))  # Total cost
-    parent: Optional['PathNode'] = None
-    walkable: bool = True
-    
-    def __eq__(self, other: 'PathNode') -> bool:
+    sort_index: float = field(default=float('inf'))  # MUST be first — drives heapq
+    position: Position = field(default=None, compare=False)
+    g_cost: float = field(default=float('inf'), compare=False)
+    h_cost: float = field(default=0.0, compare=False)
+    parent: Optional['PathNode'] = field(default=None, compare=False)
+    walkable: bool = field(default=True, compare=False)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PathNode):
+            return NotImplemented
         return self.position == other.position
-    
+
     def __hash__(self) -> int:
         return hash((self.position.x, self.position.y, self.position.z))
-    
+
     def update_costs(self, g: float, h: float) -> None:
-        """Update the costs."""
+        """Update costs and keep sort_index (f_cost) in sync."""
         self.g_cost = g
         self.h_cost = h
-        self.f_cost = g + h
-    
+        self.sort_index = g + h  # Keeps heap key synchronised
+
     def get_path(self) -> List[Position]:
         """
-        Get the path from start to this node.
-        
+        Reconstruct the path from start to this node.
+
         Returns:
-            List of positions
+            List of positions from start to this node.
         """
-        path = []
-        current = self
-        while current:
+        path: List[Position] = []
+        current: Optional[PathNode] = self
+        while current is not None:
             path.append(current.position)
             current = current.parent
         return path[::-1]
@@ -76,95 +80,84 @@ class PathFinder:
         is_walkable: Optional[Callable[[Position], bool]] = None,
         get_neighbors: Optional[Callable[[Position], List[Position]]] = None
     ) -> List[Position]:
-        """
-        Find a path from start to goal using A*.
-        
-        Args:
-            start: Starting position
-            goal: Goal position
-            is_walkable: Optional function to check if a position is walkable
-            get_neighbors: Optional function to get neighbor positions
-            
-        Returns:
-            List of positions representing the path
-        """
-        # Default walkable check
         if is_walkable is None:
             is_walkable = lambda pos: True
-        
-        # Default neighbor generation
         if get_neighbors is None:
             get_neighbors = self._get_default_neighbors
-        
-        # Initialize
-        start_node = PathNode(position=start, g_cost=0, h_cost=self._heuristic(start, goal))
-        start_node.update_costs(0, start_node.h_cost)
-        
-        open_set = [start_node]
-        closed_set: Set[PathNode] = set()
-        node_map: Dict[Tuple[float, float, float], PathNode] = {
+
+        h0 = self._heuristic(start, goal)
+        start_node = PathNode(sort_index=h0, position=start, g_cost=0.0, h_cost=h0)
+
+        open_heap: List[PathNode] = [start_node]
+        open_positions: Dict[Tuple[float, float, float], PathNode] = {
             (start.x, start.y, start.z): start_node
         }
-        
+        closed_positions: Set[Tuple[float, float, float]] = set()
+
         iterations = 0
-        
-        while open_set and iterations < self._max_iterations:
+
+        while open_heap and iterations < self._max_iterations:
             iterations += 1
-            
-            # Get node with lowest f_cost
-            current = heappop(open_set)
-            
-            # Check if we reached the goal
-            if current.position.distance_to(goal) < 0.5:
-                self._logger.info(f"Path found in {iterations} iterations")
+
+            if iterations % 100 == 0:
+                await asyncio.sleep(0)  # Yield to event loop periodically
+
+            current = heappop(open_heap)
+            current_key = (current.position.x, current.position.y, current.position.z)
+
+            if current_key in closed_positions:
+                continue  # Skip stale heap entries
+
+            if self._heuristic(current.position, goal) < 1.0:
+                self._logger.info(f'Path found in {iterations} iterations')
                 return current.get_path()
-            
-            closed_set.add(current)
-            
-            # Explore neighbors
+
+            closed_positions.add(current_key)
+            open_positions.pop(current_key, None)
+
             for neighbor_pos in get_neighbors(current.position):
                 if not is_walkable(neighbor_pos):
                     continue
-                
-                neighbor_key = (neighbor_pos.x, neighbor_pos.y, neighbor_pos.z)
-                
-                if neighbor_key in node_map:
-                    neighbor = node_map[neighbor_key]
-                else:
-                    neighbor = PathNode(position=neighbor_pos)
-                    node_map[neighbor_key] = neighbor
-                
-                if neighbor in closed_set:
+
+                nk = (neighbor_pos.x, neighbor_pos.y, neighbor_pos.z)
+
+                if nk in closed_positions:
                     continue
-                
-                # Calculate costs
-                tentative_g = current.g_cost + current.position.distance_to(neighbor_pos)
+
+                tentative_g = current.g_cost + self._move_cost(current.position, neighbor_pos)
+
+                existing = open_positions.get(nk)
+                if existing is not None and tentative_g >= existing.g_cost:
+                    continue  # Not a better path
+
                 h = self._heuristic(neighbor_pos, goal)
-                
-                if tentative_g < neighbor.g_cost:
-                    neighbor.parent = current
-                    neighbor.update_costs(tentative_g, h)
-                    
-                    if neighbor not in open_set:
-                        heappush(open_set, neighbor)
-        
-        self._logger.warning(f"No path found after {iterations} iterations")
+                node = PathNode(
+                    sort_index=tentative_g + h,
+                    position=neighbor_pos,
+                    g_cost=tentative_g,
+                    h_cost=h,
+                    parent=current,
+                )
+                open_positions[nk] = node
+                heappush(open_heap, node)
+
+        self._logger.warning(f'No path found after {iterations} iterations')
         return []
     
     def _heuristic(self, a: Position, b: Position) -> float:
-        """
-        Calculate heuristic cost between two positions.
-        
-        Uses Euclidean distance for 3D movement.
-        
-        Args:
-            a: First position
-            b: Second position
-            
-        Returns:
-            Heuristic cost
-        """
-        return a.distance_to(b)
+        """Chebyshev distance heuristic — accurate for 3D grid movement."""
+        return max(abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z))
+
+    def _move_cost(self, a: Position, b: Position) -> float:
+        """Movement cost between adjacent positions."""
+        dx = abs(a.x - b.x)
+        dy = abs(a.y - b.y)
+        dz = abs(a.z - b.z)
+        # Diagonal movement costs more
+        moving_diagonally = (dx + dz) > 1
+        base = 1.414 if moving_diagonally else 1.0
+        # Vertical movement (climbing/falling) adds cost
+        return base + dy * 0.5
     
     def _get_default_neighbors(self, position: Position) -> List[Position]:
         """
