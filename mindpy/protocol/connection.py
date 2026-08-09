@@ -13,16 +13,15 @@ Handles:
 from __future__ import annotations
 
 import asyncio
-import time
+import contextlib
 import logging
-from typing import Optional, Callable, Awaitable
+from collections.abc import Awaitable, Callable
 
-from mindpy.protocol.states import ConnectionState
-from mindpy.protocol.packets import Packet, PacketDirection, PacketRegistry
-from mindpy.protocol.types import VarInt, PacketBuffer
-from mindpy.protocol.encryption import AesCfb8
 from mindpy.protocol.compression import compress_packet, decompress_packet
-
+from mindpy.protocol.encryption import AesCfb8
+from mindpy.protocol.packets import Packet, PacketDirection, PacketRegistry
+from mindpy.protocol.states import ConnectionState
+from mindpy.protocol.types import PacketBuffer, VarInt
 
 PacketHandler = Callable[[Packet], Awaitable[None]]
 
@@ -50,13 +49,13 @@ class MinecraftConnection:
         self.protocol_version = protocol_version
         self._registry = registry
 
-        self._reader: Optional[asyncio.StreamReader] = None
-        self._writer: Optional[asyncio.StreamWriter] = None
-        self._cipher: Optional[AesCfb8] = None
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._cipher: AesCfb8 | None = None
         self._compression_threshold: int = -1  # -1 = disabled
         self._state: ConnectionState = ConnectionState.HANDSHAKING
         self._connected = False
-        self._read_task: Optional[asyncio.Task] = None
+        self._read_task: asyncio.Task | None = None
         self._write_lock = asyncio.Lock()
 
         # Packet handlers: packet_class -> handler coroutine
@@ -79,19 +78,15 @@ class MinecraftConnection:
             ConnectionError: If connection fails.
         """
         try:
-            self._reader, self._writer = await asyncio.open_connection(
-                self.host, self.port
-            )
+            self._reader, self._writer = await asyncio.open_connection(self.host, self.port)
             self._connected = True
-            self._logger.info(f'Connected to {self.host}:{self.port}')
+            self._logger.info(f"Connected to {self.host}:{self.port}")
         except OSError as e:
-            raise ConnectionError(f'Failed to connect to {self.host}:{self.port}: {e}') from e
+            raise ConnectionError(f"Failed to connect to {self.host}:{self.port}: {e}") from e
 
     def start_reading(self) -> None:
         """Start the background packet reading task."""
-        self._read_task = asyncio.create_task(
-            self._read_loop(), name='mindpy-connection-reader'
-        )
+        self._read_task = asyncio.create_task(self._read_loop(), name="mindpy-connection-reader")
 
     async def close(self) -> None:
         """Close the connection cleanly."""
@@ -99,10 +94,8 @@ class MinecraftConnection:
 
         if self._read_task:
             self._read_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._read_task
-            except asyncio.CancelledError:
-                pass
             self._read_task = None
 
         if self._writer:
@@ -114,7 +107,7 @@ class MinecraftConnection:
             self._writer = None
             self._reader = None
 
-        self._logger.info('Connection closed')
+        self._logger.info("Connection closed")
 
     def enable_encryption(self, shared_secret: bytes) -> None:
         """
@@ -124,7 +117,7 @@ class MinecraftConnection:
             shared_secret: 16-byte shared secret negotiated during login.
         """
         self._cipher = AesCfb8(shared_secret, shared_secret)  # key == iv in MC
-        self._logger.debug('Encryption enabled')
+        self._logger.debug("Encryption enabled")
 
     def set_compression(self, threshold: int) -> None:
         """
@@ -134,11 +127,11 @@ class MinecraftConnection:
             threshold: Minimum packet size to compress. -1 to disable.
         """
         self._compression_threshold = threshold
-        self._logger.debug(f'Compression threshold set to {threshold}')
+        self._logger.debug(f"Compression threshold set to {threshold}")
 
     def set_state(self, state: ConnectionState) -> None:
         """Transition to a new connection state."""
-        self._logger.debug(f'State: {self._state.value} -> {state.value}')
+        self._logger.debug(f"State: {self._state.value} -> {state.value}")
         self._state = state
 
     async def send_packet(self, packet: Packet) -> None:
@@ -151,7 +144,7 @@ class MinecraftConnection:
             packet: The packet to send.
         """
         if not self._connected or self._writer is None:
-            raise ConnectionError('Not connected')
+            raise ConnectionError("Not connected")
 
         # Encode packet body (ID + fields)
         body = packet.to_bytes(self.protocol_version)
@@ -189,7 +182,7 @@ class MinecraftConnection:
         # Read packet length
         length = await VarInt.read_async(self._reader)
         if length <= 0 or length > self.MAX_PACKET_SIZE:
-            raise ValueError(f'Invalid packet length: {length}')
+            raise ValueError(f"Invalid packet length: {length}")
 
         # Read packet body
         raw = await self._reader.readexactly(length)
@@ -215,31 +208,39 @@ class MinecraftConnection:
             try:
                 packet_id, buf = await self._read_raw_packet()
 
-                # Decode packet
-                pkt = self._registry.decode_packet(
-                    self._state,
-                    PacketDirection.CLIENTBOUND,
-                    packet_id,
-                    buf,
-                    self.protocol_version,
-                )
+                # Decode packet. If a registered packet definition is incomplete for
+                # this protocol revision, skip that frame instead of dropping the
+                # whole TCP session.
+                try:
+                    pkt = self._registry.decode_packet(
+                        self._state,
+                        PacketDirection.CLIENTBOUND,
+                        packet_id,
+                        buf,
+                        self.protocol_version,
+                    )
+                except EOFError as e:
+                    self._logger.warning(
+                        "Skipping packet with incomplete decoder: "
+                        f"state={self._state.value}, id=0x{packet_id:02X}, error={e}"
+                    )
+                    continue
 
                 if pkt is not None:
                     await self._dispatch(pkt)
                 else:
                     self._logger.debug(
-                        f'Unknown packet: state={self._state.value}, '
-                        f'id=0x{packet_id:02X}'
+                        f"Unknown packet: state={self._state.value}, " f"id=0x{packet_id:02X}"
                     )
 
             except asyncio.IncompleteReadError:
-                self._logger.info('Server closed the connection')
+                self._logger.info("Server closed the connection")
                 self._connected = False
                 break
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self._logger.error(f'Error reading packet: {e}', exc_info=True)
+                self._logger.error(f"Error reading packet: {e}", exc_info=True)
                 self._connected = False
                 break
 
@@ -251,8 +252,7 @@ class MinecraftConnection:
                 await handler(packet)
             except Exception as e:
                 self._logger.error(
-                    f'Error in packet handler for {type(packet).__name__}: {e}',
-                    exc_info=True
+                    f"Error in packet handler for {type(packet).__name__}: {e}", exc_info=True
                 )
 
     def on_packet(self, packet_class: type) -> Callable[[PacketHandler], PacketHandler]:
@@ -264,11 +264,13 @@ class MinecraftConnection:
             async def handle_chat(packet: ChatMessagePacket):
                 print(packet.message)
         """
+
         def decorator(fn: PacketHandler) -> PacketHandler:
             if packet_class not in self._handlers:
                 self._handlers[packet_class] = []
             self._handlers[packet_class].append(fn)
             return fn
+
         return decorator
 
     def add_handler(self, packet_class: type, handler: PacketHandler) -> None:

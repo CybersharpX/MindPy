@@ -3,25 +3,31 @@ Shared/base packet definitions used across multiple protocol versions.
 """
 
 from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 from mindpy.protocol.packets import Packet, PacketDirection
 from mindpy.protocol.states import ConnectionState
-from mindpy.protocol.types import PacketBuffer
 
+if TYPE_CHECKING:
+    from mindpy.protocol.types import PacketBuffer
 
 # ============================================================================
 # HANDSHAKING (Serverbound)
 # ============================================================================
 
+
 @dataclass
 class HandshakePacket(Packet):
     """Handshake packet - initiates connection, selects next state."""
+
     packet_id = 0x00
     state = ConnectionState.HANDSHAKING
     direction = PacketDirection.SERVERBOUND
 
     protocol_version: int = 0
-    server_address: str = ''
+    server_address: str = ""
     server_port: int = 25565
     next_state: int = 2  # 1=Status, 2=Login
 
@@ -32,7 +38,7 @@ class HandshakePacket(Packet):
         buf.write_varint(self.next_state)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'HandshakePacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> HandshakePacket:
         return cls(
             protocol_version=buf.read_varint(),
             server_address=buf.read_string(),
@@ -45,6 +51,7 @@ class HandshakePacket(Packet):
 # STATUS
 # ============================================================================
 
+
 @dataclass
 class StatusRequestPacket(Packet):
     packet_id = 0x00
@@ -55,7 +62,7 @@ class StatusRequestPacket(Packet):
         pass  # Empty body
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'StatusRequestPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> StatusRequestPacket:
         return cls()
 
 
@@ -65,13 +72,13 @@ class StatusResponsePacket(Packet):
     state = ConnectionState.STATUS
     direction = PacketDirection.CLIENTBOUND
 
-    json_response: str = ''
+    json_response: str = ""
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_string(self.json_response)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'StatusResponsePacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> StatusResponsePacket:
         return cls(json_response=buf.read_string(32767))
 
 
@@ -87,7 +94,7 @@ class PingRequestPacket(Packet):
         buf.write_long(self.payload)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'PingRequestPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> PingRequestPacket:
         return cls(payload=buf.read_long())
 
 
@@ -103,5 +110,5 @@ class PingResponsePacket(Packet):
         buf.write_long(self.payload)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'PingResponsePacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> PingResponsePacket:
         return cls(payload=buf.read_long())

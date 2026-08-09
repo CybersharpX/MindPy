@@ -2,9 +2,8 @@
 Structured logging implementation for MindPy.
 """
 
-import sys
 from pathlib import Path
-from typing import Optional
+
 from loguru import logger
 from rich.console import Console
 from rich.logging import RichHandler
@@ -12,16 +11,16 @@ from rich.logging import RichHandler
 
 def setup_logging(
     level: str = "INFO",
-    log_file: Optional[str] = None,
+    log_file: str | None = None,
     rotation: str = "10 MB",
     retention: str = "30 days",
     console: bool = True,
     json_logs: bool = False,
-    format_string: Optional[str] = None
+    format_string: str | None = None,
 ) -> None:
     """
     Configure structured logging for MindPy.
-    
+
     Args:
         level: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
         log_file: Optional path to log file
@@ -33,7 +32,7 @@ def setup_logging(
     """
     # Remove default handler
     logger.remove()
-    
+
     # Default format
     if format_string is None:
         format_string = (
@@ -42,7 +41,7 @@ def setup_logging(
             "{name}:{function}:{line} - "
             "{message}"
         )
-    
+
     # Add console handler with rich output
     if console:
         console_handler = RichHandler(
@@ -50,19 +49,15 @@ def setup_logging(
             rich_tracebacks=True,
             tracebacks_show_locals=True,
             show_time=False,
-            show_path=False
+            show_path=False,
         )
-        logger.add(
-            console_handler,
-            level=level,
-            format="{message}"
-        )
-    
+        logger.add(console_handler, level=level, format="{message}")
+
     # Add file handler if specified
     if log_file:
         log_path = Path(log_file)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        
+
         if json_logs:
             logger.add(
                 log_file,
@@ -70,17 +65,13 @@ def setup_logging(
                 rotation=rotation,
                 retention=retention,
                 format="{message}",
-                serialize=True
+                serialize=True,
             )
         else:
             logger.add(
-                log_file,
-                level=level,
-                rotation=rotation,
-                retention=retention,
-                format=format_string
+                log_file, level=level, rotation=rotation, retention=retention, format=format_string
             )
-    
+
     # Set default level
     logger.level(level)
 
@@ -88,10 +79,10 @@ def setup_logging(
 def get_logger(name: str):
     """
     Get a logger instance for a specific module.
-    
+
     Args:
         name: Logger name (typically __name__)
-        
+
     Returns:
         Logger instance
     """

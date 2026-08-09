@@ -14,36 +14,73 @@ serves as the fallback for any future 1.21.x patches.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from mindpy.protocol.codec import ProtocolRegistry
 from mindpy.protocol.packets import Packet, PacketDirection, PacketRegistry
 from mindpy.protocol.states import ConnectionState
-from mindpy.protocol.types import PacketBuffer
-from mindpy.protocol.versions.v765 import (
-    LoginSuccessPacket, SetCompressionPacketLogin,
-    EncryptionRequestPacket, EncryptionResponsePacket, LoginStartPacket,
-    DisconnectLoginPacket, ClientSettingsPacket,
-    TeleportConfirmPacket, PlayerPositionAndLookServerboundPacket,
-    UpdateHealthPacket, RespawnPacket, DisconnectPlayPacket,
-    SystemChatMessagePacket, FinishConfigurationPacket,
-)
 from mindpy.protocol.versions.base import (
-    HandshakePacket, StatusRequestPacket, StatusResponsePacket,
-    PingRequestPacket, PingResponsePacket,
+    HandshakePacket,
+    PingRequestPacket,
+    PingResponsePacket,
+    StatusRequestPacket,
+    StatusResponsePacket,
 )
+from mindpy.protocol.versions.v765 import (
+    ClientInformationConfigurationPacket,
+    ClientSettingsPacket,
+    ConfigurationKeepAliveClientboundPacket,
+    ConfigurationKeepAliveServerboundPacket,
+    ConfigurationPongPacket,
+    DisconnectLoginPacket,
+    DisconnectPlayPacket,
+    EncryptionRequestPacket,
+    EncryptionResponsePacket,
+    FinishConfigurationClientboundPacket,
+    FinishConfigurationPacket,
+    LoginAcknowledgedPacket,
+    LoginStartPacket,
+    LoginSuccessPacket,
+    PlayerPositionAndLookServerboundPacket,
+    RespawnPacket,
+    SetCompressionPacketLogin,
+    SystemChatMessagePacket,
+    TeleportConfirmPacket,
+    UpdateHealthPacket,
+)
+
+if TYPE_CHECKING:
+    from mindpy.protocol.types import PacketBuffer
 
 PROTOCOL_VERSION = 769
 _registry = PacketRegistry()
 
 for _cls in [
-    HandshakePacket, StatusRequestPacket, StatusResponsePacket,
-    PingRequestPacket, PingResponsePacket,
-    LoginStartPacket, EncryptionResponsePacket, EncryptionRequestPacket,
-    LoginSuccessPacket, SetCompressionPacketLogin, DisconnectLoginPacket,
-    ClientSettingsPacket, TeleportConfirmPacket,
+    HandshakePacket,
+    StatusRequestPacket,
+    StatusResponsePacket,
+    PingRequestPacket,
+    PingResponsePacket,
+    LoginStartPacket,
+    LoginAcknowledgedPacket,
+    EncryptionResponsePacket,
+    EncryptionRequestPacket,
+    LoginSuccessPacket,
+    SetCompressionPacketLogin,
+    DisconnectLoginPacket,
+    ClientSettingsPacket,
+    TeleportConfirmPacket,
     PlayerPositionAndLookServerboundPacket,
-    UpdateHealthPacket, RespawnPacket, DisconnectPlayPacket,
-    SystemChatMessagePacket, FinishConfigurationPacket,
+    UpdateHealthPacket,
+    RespawnPacket,
+    DisconnectPlayPacket,
+    SystemChatMessagePacket,
+    ClientInformationConfigurationPacket,
+    FinishConfigurationClientboundPacket,
+    FinishConfigurationPacket,
+    ConfigurationKeepAliveClientboundPacket,
+    ConfigurationKeepAliveServerboundPacket,
+    ConfigurationPongPacket,
 ]:
     _registry.register(_cls)
 
@@ -60,7 +97,7 @@ class KeepAliveClientboundPacket(Packet):
         buf.write_long(self.keep_alive_id)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'KeepAliveClientboundPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> KeepAliveClientboundPacket:
         return cls(keep_alive_id=buf.read_long())
 
 
@@ -76,7 +113,7 @@ class KeepAliveServerboundPacket(Packet):
         buf.write_long(self.keep_alive_id)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'KeepAliveServerboundPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> KeepAliveServerboundPacket:
         return cls(keep_alive_id=buf.read_long())
 
 
@@ -104,11 +141,17 @@ class PlayerPositionAndLookClientboundPacket(Packet):
         buf.write_varint(self.teleport_id)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'PlayerPositionAndLookClientboundPacket':
+    def decode(
+        cls, buf: PacketBuffer, protocol_version: int
+    ) -> PlayerPositionAndLookClientboundPacket:
         return cls(
-            x=buf.read_double(), y=buf.read_double(), z=buf.read_double(),
-            yaw=buf.read_float(), pitch=buf.read_float(),
-            flags=buf.read_byte(), teleport_id=buf.read_varint(),
+            x=buf.read_double(),
+            y=buf.read_double(),
+            z=buf.read_double(),
+            yaw=buf.read_float(),
+            pitch=buf.read_float(),
+            flags=buf.read_byte(),
+            teleport_id=buf.read_varint(),
         )
 
 
@@ -130,7 +173,7 @@ class JoinGamePacket(Packet):
         buf.write_byte(self.previous_game_mode)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'JoinGamePacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> JoinGamePacket:
         return cls(
             entity_id=buf.read_int(),
             is_hardcore=buf.read_bool(),
@@ -140,8 +183,10 @@ class JoinGamePacket(Packet):
 
 
 for _cls in [
-    KeepAliveClientboundPacket, KeepAliveServerboundPacket,
-    PlayerPositionAndLookClientboundPacket, JoinGamePacket,
+    KeepAliveClientboundPacket,
+    KeepAliveServerboundPacket,
+    PlayerPositionAndLookClientboundPacket,
+    JoinGamePacket,
 ]:
     _registry.register(_cls)
 

@@ -14,9 +14,11 @@ Supported versions:
 """
 
 # Import each module to trigger their ProtocolRegistry.register() calls
-from mindpy.protocol.versions import v47    # noqa: F401
-from mindpy.protocol.versions import v340   # noqa: F401
-from mindpy.protocol.versions import v754   # noqa: F401
-from mindpy.protocol.versions import v762   # noqa: F401
-from mindpy.protocol.versions import v765   # noqa: F401
-from mindpy.protocol.versions import v769   # noqa: F401
+from mindpy.protocol.versions import (
+    v47,  # noqa: F401
+    v340,  # noqa: F401
+    v754,  # noqa: F401
+    v762,  # noqa: F401
+    v765,  # noqa: F401
+    v769,  # noqa: F401
+)

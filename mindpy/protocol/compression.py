@@ -3,10 +3,9 @@ Minecraft packet compression using zlib.
 """
 
 import zlib
-from typing import Tuple
 
 
-def compress_packet(data: bytes, threshold: int) -> Tuple[bytes, bool]:
+def compress_packet(data: bytes, threshold: int) -> tuple[bytes, bool]:
     """
     Compress packet data if it meets the threshold.
 
@@ -38,6 +37,6 @@ def decompress_packet(data: bytes, data_length: int) -> bytes:
     decompressed = zlib.decompress(data)
     if len(decompressed) != data_length:
         raise ValueError(
-            f'Decompressed length mismatch: expected {data_length}, got {len(decompressed)}'
+            f"Decompressed length mismatch: expected {data_length}, got {len(decompressed)}"
         )
     return decompressed

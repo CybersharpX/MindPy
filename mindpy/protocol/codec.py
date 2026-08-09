@@ -7,9 +7,10 @@ Supports 1.8 (47) through 1.21+ (769+).
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Type
+from typing import TYPE_CHECKING
 
-from mindpy.protocol.packets import PacketRegistry
+if TYPE_CHECKING:
+    from mindpy.protocol.packets import PacketRegistry
 
 
 class ProtocolCodec:
@@ -33,8 +34,8 @@ class ProtocolRegistry:
     so newer minor versions that are packet-compatible work automatically.
     """
 
-    _instance: Optional['ProtocolRegistry'] = None
-    _codecs: Dict[int, ProtocolCodec] = {}
+    _instance: ProtocolRegistry | None = None
+    _codecs: dict[int, ProtocolCodec] = {}
 
     @classmethod
     def register(cls, protocol_version: int, registry: PacketRegistry) -> None:
@@ -64,8 +65,8 @@ class ProtocolRegistry:
         supported = sorted(v for v in cls._codecs if v <= protocol_version)
         if not supported:
             raise ValueError(
-                f'No supported protocol version <= {protocol_version}. '
-                f'Supported: {sorted(cls._codecs.keys())}'
+                f"No supported protocol version <= {protocol_version}. "
+                f"Supported: {sorted(cls._codecs.keys())}"
             )
         return cls._codecs[supported[-1]]
 

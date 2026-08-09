@@ -5,12 +5,15 @@ Provides block lookup and block state management.
 Acts as a high-level facade over ChunkManager.
 """
 
-from typing import Dict, List, Optional, Tuple
 from enum import Enum
+from typing import TYPE_CHECKING
 
+from mindpy.logging import get_logger
 from mindpy.navigation.movement import Position
 from mindpy.world.block_registry import BlockInfo, get_block_registry
-from mindpy.logging import get_logger
+
+if TYPE_CHECKING:
+    from mindpy.world.chunks import ChunkManager
 
 
 class BlockType(Enum):
@@ -20,26 +23,27 @@ class BlockType(Enum):
     These are string names that can be looked up in the BlockRegistry.
     For raw state ID operations, use ChunkManager directly.
     """
-    AIR = 'minecraft:air'
-    STONE = 'minecraft:stone'
-    DIRT = 'minecraft:dirt'
-    GRASS_BLOCK = 'minecraft:grass_block'
-    COBBLESTONE = 'minecraft:cobblestone'
-    OAK_LOG = 'minecraft:oak_log'
-    OAK_PLANKS = 'minecraft:oak_planks'
-    WATER = 'minecraft:water'
-    LAVA = 'minecraft:lava'
-    SAND = 'minecraft:sand'
-    GRAVEL = 'minecraft:gravel'
-    COAL_ORE = 'minecraft:coal_ore'
-    IRON_ORE = 'minecraft:iron_ore'
-    GOLD_ORE = 'minecraft:gold_ore'
-    DIAMOND_ORE = 'minecraft:diamond_ore'
-    BEDROCK = 'minecraft:bedrock'
-    DEEPSLATE_COAL_ORE = 'minecraft:deepslate_coal_ore'
-    DEEPSLATE_IRON_ORE = 'minecraft:deepslate_iron_ore'
-    DEEPSLATE_GOLD_ORE = 'minecraft:deepslate_gold_ore'
-    DEEPSLATE_DIAMOND_ORE = 'minecraft:deepslate_diamond_ore'
+
+    AIR = "minecraft:air"
+    STONE = "minecraft:stone"
+    DIRT = "minecraft:dirt"
+    GRASS_BLOCK = "minecraft:grass_block"
+    COBBLESTONE = "minecraft:cobblestone"
+    OAK_LOG = "minecraft:oak_log"
+    OAK_PLANKS = "minecraft:oak_planks"
+    WATER = "minecraft:water"
+    LAVA = "minecraft:lava"
+    SAND = "minecraft:sand"
+    GRAVEL = "minecraft:gravel"
+    COAL_ORE = "minecraft:coal_ore"
+    IRON_ORE = "minecraft:iron_ore"
+    GOLD_ORE = "minecraft:gold_ore"
+    DIAMOND_ORE = "minecraft:diamond_ore"
+    BEDROCK = "minecraft:bedrock"
+    DEEPSLATE_COAL_ORE = "minecraft:deepslate_coal_ore"
+    DEEPSLATE_IRON_ORE = "minecraft:deepslate_iron_ore"
+    DEEPSLATE_GOLD_ORE = "minecraft:deepslate_gold_ore"
+    DEEPSLATE_DIAMOND_ORE = "minecraft:deepslate_diamond_ore"
 
 
 class BlockManager:
@@ -51,8 +55,8 @@ class BlockManager:
     """
 
     def __init__(self) -> None:
-        from mindpy.world.chunks import ChunkManager
-        self._chunk_manager: Optional['ChunkManager'] = None
+
+        self._chunk_manager: ChunkManager | None = None
         self._logger = get_logger(__name__)
         self._registry = get_block_registry()
 
@@ -60,10 +64,10 @@ class BlockManager:
         """Link to the active ChunkManager."""
         self._chunk_manager = chunk_manager
 
-    def _resolve_position(self, position: Position) -> Tuple[int, int, int]:
+    def _resolve_position(self, position: Position) -> tuple[int, int, int]:
         return int(position.x), int(position.y), int(position.z)
 
-    def get_block(self, position: Position) -> Optional[BlockInfo]:
+    def get_block(self, position: Position) -> BlockInfo | None:
         """
         Get the BlockInfo at a position.
 
@@ -138,7 +142,7 @@ class BlockManager:
         block_type: BlockType,
         center: Position,
         radius: int = 10,
-    ) -> List[Position]:
+    ) -> list[Position]:
         """
         Find blocks of a type near a position.
 
@@ -171,12 +175,9 @@ class BlockManager:
         """Get block count from chunk manager."""
         if self._chunk_manager is None:
             return 0
-        return sum(
-            chunk.non_air_count()
-            for chunk in self._chunk_manager.get_loaded_chunks()
-        )
+        return sum(chunk.non_air_count() for chunk in self._chunk_manager.get_loaded_chunks())
 
     def __repr__(self) -> str:
         if self._chunk_manager:
-            return f'BlockManager(delegate={self._chunk_manager})'
-        return 'BlockManager(no chunk manager)'
+            return f"BlockManager(delegate={self._chunk_manager})"
+        return "BlockManager(no chunk manager)"

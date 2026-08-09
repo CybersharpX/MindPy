@@ -5,18 +5,20 @@ Base packet classes and packet registry for the Minecraft protocol.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
 from enum import Enum
-from typing import ClassVar, Dict, Optional, Tuple, Type
+from typing import TYPE_CHECKING, ClassVar
 
 from mindpy.protocol.types import PacketBuffer
-from mindpy.protocol.states import ConnectionState
+
+if TYPE_CHECKING:
+    from mindpy.protocol.states import ConnectionState
 
 
 class PacketDirection(Enum):
     """Direction of a packet."""
-    SERVERBOUND = 'serverbound'  # Client -> Server
-    CLIENTBOUND = 'clientbound'  # Server -> Client
+
+    SERVERBOUND = "serverbound"  # Client -> Server
+    CLIENTBOUND = "clientbound"  # Server -> Client
 
 
 class Packet(ABC):
@@ -40,7 +42,7 @@ class Packet(ABC):
 
     @classmethod
     @abstractmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'Packet':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> Packet:
         """Decode packet fields from the buffer."""
         ...
 
@@ -61,9 +63,9 @@ class PacketRegistry:
 
     def __init__(self) -> None:
         # (state, direction, packet_id) -> Packet class
-        self._registry: Dict[Tuple[ConnectionState, PacketDirection, int], Type[Packet]] = {}
+        self._registry: dict[tuple[ConnectionState, PacketDirection, int], type[Packet]] = {}
 
-    def register(self, cls: Type[Packet]) -> Type[Packet]:
+    def register(self, cls: type[Packet]) -> type[Packet]:
         """
         Register a packet class.
 
@@ -78,7 +80,7 @@ class PacketRegistry:
         state: ConnectionState,
         direction: PacketDirection,
         packet_id: int,
-    ) -> Optional[Type[Packet]]:
+    ) -> type[Packet] | None:
         """Look up a packet class."""
         return self._registry.get((state, direction, packet_id))
 
@@ -89,7 +91,7 @@ class PacketRegistry:
         packet_id: int,
         buf: PacketBuffer,
         protocol_version: int,
-    ) -> Optional[Packet]:
+    ) -> Packet | None:
         """Decode a raw packet into a typed Packet object."""
         cls = self.get(state, direction, packet_id)
         if cls is None:

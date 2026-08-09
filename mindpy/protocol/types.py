@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import struct
 import uuid
-from typing import Optional
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import asyncio
 
 
 class VarInt:
@@ -46,7 +49,7 @@ class VarInt:
         shift = 0
         for i in range(VarInt.MAX_BYTES):
             if offset + i >= len(data):
-                raise ValueError('VarInt: insufficient data')
+                raise ValueError("VarInt: insufficient data")
             byte = data[offset + i]
             result |= (byte & VarInt.SEGMENT_BITS) << shift
             if not (byte & VarInt.CONTINUE_BIT):
@@ -55,12 +58,11 @@ class VarInt:
                     result -= 0x100000000
                 return result, i + 1
             shift += 7
-        raise ValueError('VarInt: too many bytes')
+        raise ValueError("VarInt: too many bytes")
 
     @staticmethod
-    async def read_async(reader: 'asyncio.StreamReader') -> int:
+    async def read_async(reader: asyncio.StreamReader) -> int:
         """Read a VarInt from an async stream."""
-        import asyncio
         result = 0
         shift = 0
         for _ in range(VarInt.MAX_BYTES):
@@ -72,7 +74,7 @@ class VarInt:
                     result -= 0x100000000
                 return result
             shift += 7
-        raise ValueError('VarInt: too many bytes')
+        raise ValueError("VarInt: too many bytes")
 
     @staticmethod
     def size(value: int) -> int:
@@ -114,7 +116,7 @@ class VarLong:
         shift = 0
         for i in range(VarLong.MAX_BYTES):
             if offset + i >= len(data):
-                raise ValueError('VarLong: insufficient data')
+                raise ValueError("VarLong: insufficient data")
             byte = data[offset + i]
             result |= (byte & VarLong.SEGMENT_BITS) << shift
             if not (byte & VarLong.CONTINUE_BIT):
@@ -122,7 +124,7 @@ class VarLong:
                     result -= 0x10000000000000000
                 return result, i + 1
             shift += 7
-        raise ValueError('VarLong: too many bytes')
+        raise ValueError("VarLong: too many bytes")
 
 
 class PacketBuffer:
@@ -132,7 +134,7 @@ class PacketBuffer:
     Provides methods for reading and writing all Minecraft protocol types.
     """
 
-    def __init__(self, data: bytes = b'') -> None:
+    def __init__(self, data: bytes = b"") -> None:
         self._buffer = bytearray(data)
         self._pos = 0
 
@@ -146,29 +148,29 @@ class PacketBuffer:
 
     def write_byte(self, value: int) -> None:
         """Write signed byte."""
-        self._buffer.extend(struct.pack('>b', value))
+        self._buffer.extend(struct.pack(">b", value))
 
     def write_ubyte(self, value: int) -> None:
         """Write unsigned byte."""
         self._buffer.append(value & 0xFF)
 
     def write_short(self, value: int) -> None:
-        self._buffer.extend(struct.pack('>h', value))
+        self._buffer.extend(struct.pack(">h", value))
 
     def write_ushort(self, value: int) -> None:
-        self._buffer.extend(struct.pack('>H', value))
+        self._buffer.extend(struct.pack(">H", value))
 
     def write_int(self, value: int) -> None:
-        self._buffer.extend(struct.pack('>i', value))
+        self._buffer.extend(struct.pack(">i", value))
 
     def write_long(self, value: int) -> None:
-        self._buffer.extend(struct.pack('>q', value))
+        self._buffer.extend(struct.pack(">q", value))
 
     def write_float(self, value: float) -> None:
-        self._buffer.extend(struct.pack('>f', value))
+        self._buffer.extend(struct.pack(">f", value))
 
     def write_double(self, value: float) -> None:
-        self._buffer.extend(struct.pack('>d', value))
+        self._buffer.extend(struct.pack(">d", value))
 
     def write_varint(self, value: int) -> None:
         self._buffer.extend(VarInt.encode(value))
@@ -178,9 +180,9 @@ class PacketBuffer:
 
     def write_string(self, value: str, max_length: int = 32767) -> None:
         """Write a Minecraft-encoded UTF-8 string (VarInt length prefix)."""
-        encoded = value.encode('utf-8')
+        encoded = value.encode("utf-8")
         if len(encoded) > max_length * 3:
-            raise ValueError(f'String too long: {len(encoded)} > {max_length * 3}')
+            raise ValueError(f"String too long: {len(encoded)} > {max_length * 3}")
         self.write_varint(len(encoded))
         self._buffer.extend(encoded)
 
@@ -201,8 +203,8 @@ class PacketBuffer:
 
     def read_bytes(self, length: int) -> bytes:
         if self._pos + length > len(self._buffer):
-            raise EOFError(f'Buffer underrun: need {length}, have {len(self._buffer) - self._pos}')
-        data = bytes(self._buffer[self._pos:self._pos + length])
+            raise EOFError(f"Buffer underrun: need {length}, have {len(self._buffer) - self._pos}")
+        data = bytes(self._buffer[self._pos : self._pos + length])
         self._pos += length
         return data
 
@@ -210,28 +212,28 @@ class PacketBuffer:
         return self.read_ubyte() != 0
 
     def read_byte(self) -> int:
-        return struct.unpack('>b', self.read_bytes(1))[0]
+        return struct.unpack(">b", self.read_bytes(1))[0]
 
     def read_ubyte(self) -> int:
         return self.read_bytes(1)[0]
 
     def read_short(self) -> int:
-        return struct.unpack('>h', self.read_bytes(2))[0]
+        return struct.unpack(">h", self.read_bytes(2))[0]
 
     def read_ushort(self) -> int:
-        return struct.unpack('>H', self.read_bytes(2))[0]
+        return struct.unpack(">H", self.read_bytes(2))[0]
 
     def read_int(self) -> int:
-        return struct.unpack('>i', self.read_bytes(4))[0]
+        return struct.unpack(">i", self.read_bytes(4))[0]
 
     def read_long(self) -> int:
-        return struct.unpack('>q', self.read_bytes(8))[0]
+        return struct.unpack(">q", self.read_bytes(8))[0]
 
     def read_float(self) -> float:
-        return struct.unpack('>f', self.read_bytes(4))[0]
+        return struct.unpack(">f", self.read_bytes(4))[0]
 
     def read_double(self) -> float:
-        return struct.unpack('>d', self.read_bytes(8))[0]
+        return struct.unpack(">d", self.read_bytes(8))[0]
 
     def read_varint(self) -> int:
         value, n = VarInt.decode(bytes(self._buffer), self._pos)
@@ -246,8 +248,8 @@ class PacketBuffer:
     def read_string(self, max_length: int = 32767) -> str:
         length = self.read_varint()
         if length > max_length * 3:
-            raise ValueError(f'String too long: {length}')
-        return self.read_bytes(length).decode('utf-8')
+            raise ValueError(f"String too long: {length}")
+        return self.read_bytes(length).decode("utf-8")
 
     def read_uuid(self) -> uuid.UUID:
         return uuid.UUID(bytes=self.read_bytes(16))
@@ -257,7 +259,7 @@ class PacketBuffer:
         val = self.read_long()
         if protocol_version >= 234:  # 1.14+
             x = val >> 38
-            z = (val << 26 >> 38)
+            z = val << 26 >> 38
             y = val << 52 >> 52
         else:  # 1.8-1.13
             x = val >> 38
@@ -282,7 +284,7 @@ class PacketBuffer:
 
     def to_remaining_bytes(self) -> bytes:
         """Return unread bytes."""
-        return bytes(self._buffer[self._pos:])
+        return bytes(self._buffer[self._pos :])
 
     def __len__(self) -> int:
         return len(self._buffer)

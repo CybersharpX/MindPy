@@ -12,18 +12,17 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 
 import aiohttp
 
 # Microsoft / Xbox / Minecraft auth endpoints
-_MS_CLIENT_ID = '00000000402b5328'  # Official Minecraft client ID
-_MS_DEVICE_AUTH_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode'
-_MS_TOKEN_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token'
-_XBL_AUTH_URL = 'https://user.auth.xboxlive.com/user/authenticate'
-_XSTS_AUTH_URL = 'https://xsts.auth.xboxlive.com/xsts/authorize'
-_MC_AUTH_URL = 'https://api.minecraftservices.com/authentication/login_with_xbox'
-_MC_PROFILE_URL = 'https://api.minecraftservices.com/minecraft/profile'
+_MS_CLIENT_ID = "00000000402b5328"  # Official Minecraft client ID
+_MS_DEVICE_AUTH_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
+_MS_TOKEN_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
+_XBL_AUTH_URL = "https://user.auth.xboxlive.com/user/authenticate"
+_XSTS_AUTH_URL = "https://xsts.auth.xboxlive.com/xsts/authorize"
+_MC_AUTH_URL = "https://api.minecraftservices.com/authentication/login_with_xbox"
+_MC_PROFILE_URL = "https://api.minecraftservices.com/minecraft/profile"
 
 
 @dataclass
@@ -33,10 +32,11 @@ class AuthProfile:
 
     Contains all credentials needed to join a server in online mode.
     """
+
     username: str
     uuid: str
     access_token: str
-    refresh_token: Optional[str] = None
+    refresh_token: str | None = None
     expires_at: float = field(default_factory=time.time)
 
     def is_expired(self) -> bool:
@@ -54,9 +54,9 @@ class MicrosoftAuth:
 
     def __init__(self, client_id: str = _MS_CLIENT_ID) -> None:
         self._client_id = client_id
-        self._session: Optional[aiohttp.ClientSession] = None
+        self._session: aiohttp.ClientSession | None = None
 
-    async def __aenter__(self) -> 'MicrosoftAuth':
+    async def __aenter__(self) -> MicrosoftAuth:
         self._session = aiohttp.ClientSession()
         return self
 
@@ -66,7 +66,7 @@ class MicrosoftAuth:
 
     def _session_or_raise(self) -> aiohttp.ClientSession:
         if self._session is None:
-            raise RuntimeError('MicrosoftAuth must be used as an async context manager')
+            raise RuntimeError("MicrosoftAuth must be used as an async context manager")
         return self._session
 
     async def start_device_flow(self) -> dict:
@@ -81,9 +81,9 @@ class MicrosoftAuth:
         async with session.post(
             _MS_DEVICE_AUTH_URL,
             data={
-                'client_id': self._client_id,
-                'scope': 'XboxLive.signin offline_access',
-            }
+                "client_id": self._client_id,
+                "scope": "XboxLive.signin offline_access",
+            },
         ) as resp:
             resp.raise_for_status()
             return await resp.json()
@@ -113,23 +113,24 @@ class MicrosoftAuth:
             async with session.post(
                 _MS_TOKEN_URL,
                 data={
-                    'client_id': self._client_id,
-                    'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
-                    'device_code': device_code,
-                }
+                    "client_id": self._client_id,
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                    "device_code": device_code,
+                },
             ) as resp:
                 data = await resp.json()
-                if 'error' in data:
-                    if data['error'] == 'authorization_pending':
+                if "error" in data:
+                    if data["error"] == "authorization_pending":
                         continue
-                    elif data['error'] == 'slow_down':
+                    elif data["error"] == "slow_down":
                         interval += 5
                         continue
                     else:
-                        raise RuntimeError(f'Device flow error: {data["error"]}: {data.get("error_description", "")}')
+                        description = data.get("error_description", "")
+                        raise RuntimeError(f'Device flow error: {data["error"]}: {description}')
                 return data
 
-        raise TimeoutError('Device flow timed out')
+        raise TimeoutError("Device flow timed out")
 
     async def refresh_microsoft_token(self, refresh_token: str) -> dict:
         """
@@ -145,11 +146,11 @@ class MicrosoftAuth:
         async with session.post(
             _MS_TOKEN_URL,
             data={
-                'client_id': self._client_id,
-                'grant_type': 'refresh_token',
-                'refresh_token': refresh_token,
-                'scope': 'XboxLive.signin offline_access',
-            }
+                "client_id": self._client_id,
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "scope": "XboxLive.signin offline_access",
+            },
         ) as resp:
             resp.raise_for_status()
             return await resp.json()
@@ -168,15 +169,15 @@ class MicrosoftAuth:
         async with session.post(
             _XBL_AUTH_URL,
             json={
-                'Properties': {
-                    'AuthMethod': 'RPS',
-                    'SiteName': 'user.auth.xboxlive.com',
-                    'RpsTicket': f'd={ms_access_token}',
+                "Properties": {
+                    "AuthMethod": "RPS",
+                    "SiteName": "user.auth.xboxlive.com",
+                    "RpsTicket": f"d={ms_access_token}",
                 },
-                'RelyingParty': 'http://auth.xboxlive.com',
-                'TokenType': 'JWT',
+                "RelyingParty": "http://auth.xboxlive.com",
+                "TokenType": "JWT",
             },
-            headers={'Accept': 'application/json'},
+            headers={"Accept": "application/json"},
         ) as resp:
             resp.raise_for_status()
             return await resp.json()
@@ -195,14 +196,14 @@ class MicrosoftAuth:
         async with session.post(
             _XSTS_AUTH_URL,
             json={
-                'Properties': {
-                    'SandboxId': 'RETAIL',
-                    'UserTokens': [xbl_token],
+                "Properties": {
+                    "SandboxId": "RETAIL",
+                    "UserTokens": [xbl_token],
                 },
-                'RelyingParty': 'rp://api.minecraftservices.com/',
-                'TokenType': 'JWT',
+                "RelyingParty": "rp://api.minecraftservices.com/",
+                "TokenType": "JWT",
             },
-            headers={'Accept': 'application/json'},
+            headers={"Accept": "application/json"},
         ) as resp:
             resp.raise_for_status()
             return await resp.json()
@@ -222,8 +223,8 @@ class MicrosoftAuth:
         async with session.post(
             _MC_AUTH_URL,
             json={
-                'identityToken': f'XBL3.0 x={user_hash};{xsts_token}',
-            }
+                "identityToken": f"XBL3.0 x={user_hash};{xsts_token}",
+            },
         ) as resp:
             resp.raise_for_status()
             return await resp.json()
@@ -240,13 +241,14 @@ class MicrosoftAuth:
         """
         session = self._session_or_raise()
         async with session.get(
-            _MC_PROFILE_URL,
-            headers={'Authorization': f'Bearer {mc_access_token}'}
+            _MC_PROFILE_URL, headers={"Authorization": f"Bearer {mc_access_token}"}
         ) as resp:
             resp.raise_for_status()
             return await resp.json()
 
-    async def full_auth_from_microsoft_token(self, ms_access_token: str, refresh_token: Optional[str] = None) -> AuthProfile:
+    async def full_auth_from_microsoft_token(
+        self, ms_access_token: str, refresh_token: str | None = None
+    ) -> AuthProfile:
         """
         Complete full auth flow from a Microsoft access token.
 
@@ -259,24 +261,24 @@ class MicrosoftAuth:
         """
         # Xbox Live
         xbl = await self.authenticate_xbox_live(ms_access_token)
-        xbl_token = xbl['Token']
-        user_hash = xbl['DisplayClaims']['xui'][0]['uhs']
+        xbl_token = xbl["Token"]
+        user_hash = xbl["DisplayClaims"]["xui"][0]["uhs"]
 
         # XSTS
         xsts = await self.authenticate_xsts(xbl_token)
-        xsts_token = xsts['Token']
+        xsts_token = xsts["Token"]
 
         # Minecraft
         mc_auth = await self.authenticate_minecraft(xsts_token, user_hash)
-        mc_token = mc_auth['access_token']
-        expires_in = mc_auth.get('expires_in', 86400)
+        mc_token = mc_auth["access_token"]
+        expires_in = mc_auth.get("expires_in", 86400)
 
         # Profile
         profile = await self.get_minecraft_profile(mc_token)
 
         return AuthProfile(
-            username=profile['name'],
-            uuid=profile['id'],
+            username=profile["name"],
+            uuid=profile["id"],
             access_token=mc_token,
             refresh_token=refresh_token,
             expires_at=time.time() + expires_in,
@@ -295,15 +297,15 @@ class MicrosoftAuth:
         """
         # 1. Start device flow
         device = await self.start_device_flow()
-        user_code = device['user_code']
-        verification_uri = device['verification_uri']
-        device_code = device['device_code']
-        interval = device.get('interval', 5)
+        user_code = device["user_code"]
+        verification_uri = device["verification_uri"]
+        device_code = device["device_code"]
+        interval = device.get("interval", 5)
 
         message = (
-            f'To authenticate:\n'
-            f'  1. Visit: {verification_uri}\n'
-            f'  2. Enter code: {user_code}'
+            f"To authenticate:\n"
+            f"  1. Visit: {verification_uri}\n"
+            f"  2. Enter code: {user_code}"
         )
         if progress_callback:
             await progress_callback(message)
@@ -312,8 +314,8 @@ class MicrosoftAuth:
 
         # 2. Poll for Microsoft token
         ms_tokens = await self.poll_device_flow(device_code, interval)
-        ms_token = ms_tokens['access_token']
-        refresh_token = ms_tokens.get('refresh_token')
+        ms_token = ms_tokens["access_token"]
+        refresh_token = ms_tokens.get("refresh_token")
 
         # 3. Complete full auth
         return await self.full_auth_from_microsoft_token(ms_token, refresh_token)

@@ -8,17 +8,22 @@ version modules import and optionally override.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from mindpy.protocol.codec import ProtocolRegistry
 from mindpy.protocol.packets import Packet, PacketDirection, PacketRegistry
 from mindpy.protocol.states import ConnectionState
-from mindpy.protocol.types import PacketBuffer
 from mindpy.protocol.versions.base import (
-    HandshakePacket, StatusRequestPacket, StatusResponsePacket,
-    PingRequestPacket, PingResponsePacket,
+    HandshakePacket,
+    PingRequestPacket,
+    PingResponsePacket,
+    StatusRequestPacket,
+    StatusResponsePacket,
 )
+
+if TYPE_CHECKING:
+    from mindpy.protocol.types import PacketBuffer
 
 PROTOCOL_VERSION = 47
 _registry = PacketRegistry()
@@ -35,32 +40,35 @@ _registry.register(PingResponsePacket)
 # LOGIN (Serverbound)
 # ============================================================================
 
+
 @dataclass
 class LoginStartPacket(Packet):
     """Sent by client to start login (contains username)."""
+
     packet_id = 0x00
     state = ConnectionState.LOGIN
     direction = PacketDirection.SERVERBOUND
 
-    name: str = ''
+    name: str = ""
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_string(self.name, 16)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'LoginStartPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> LoginStartPacket:
         return cls(name=buf.read_string(16))
 
 
 @dataclass
 class EncryptionResponsePacket(Packet):
     """Client response to encryption request -- contains encrypted shared secret."""
+
     packet_id = 0x01
     state = ConnectionState.LOGIN
     direction = PacketDirection.SERVERBOUND
 
-    shared_secret: bytes = b''
-    verify_token: bytes = b''
+    shared_secret: bytes = b""
+    verify_token: bytes = b""
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_ushort(len(self.shared_secret))
@@ -69,7 +77,7 @@ class EncryptionResponsePacket(Packet):
         buf.write_bytes(self.verify_token)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'EncryptionResponsePacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> EncryptionResponsePacket:
         ss_len = buf.read_ushort()
         shared_secret = buf.read_bytes(ss_len)
         vt_len = buf.read_ushort()
@@ -81,16 +89,18 @@ class EncryptionResponsePacket(Packet):
 # LOGIN (Clientbound)
 # ============================================================================
 
+
 @dataclass
 class EncryptionRequestPacket(Packet):
     """Server sends public key and verify token for online-mode encryption."""
+
     packet_id = 0x01
     state = ConnectionState.LOGIN
     direction = PacketDirection.CLIENTBOUND
 
-    server_id: str = ''
-    public_key: bytes = b''
-    verify_token: bytes = b''
+    server_id: str = ""
+    public_key: bytes = b""
+    verify_token: bytes = b""
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_string(self.server_id)
@@ -100,7 +110,7 @@ class EncryptionRequestPacket(Packet):
         buf.write_bytes(self.verify_token)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'EncryptionRequestPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> EncryptionRequestPacket:
         server_id = buf.read_string(20)
         pk_len = buf.read_ushort()
         public_key = buf.read_bytes(pk_len)
@@ -112,25 +122,27 @@ class EncryptionRequestPacket(Packet):
 @dataclass
 class LoginSuccessPacket(Packet):
     """Server confirms login success with UUID and username."""
+
     packet_id = 0x02
     state = ConnectionState.LOGIN
     direction = PacketDirection.CLIENTBOUND
 
-    uuid: str = ''  # In 1.8, sent as string
-    username: str = ''
+    uuid: str = ""  # In 1.8, sent as string
+    username: str = ""
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_string(self.uuid)
         buf.write_string(self.username)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'LoginSuccessPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> LoginSuccessPacket:
         return cls(uuid=buf.read_string(36), username=buf.read_string(16))
 
 
 @dataclass
 class SetCompressionPacketLogin(Packet):
     """Server sets compression threshold during login."""
+
     packet_id = 0x03
     state = ConnectionState.LOGIN
     direction = PacketDirection.CLIENTBOUND
@@ -141,24 +153,25 @@ class SetCompressionPacketLogin(Packet):
         buf.write_varint(self.threshold)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'SetCompressionPacketLogin':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> SetCompressionPacketLogin:
         return cls(threshold=buf.read_varint())
 
 
 @dataclass
 class DisconnectLoginPacket(Packet):
     """Server kicks client during login phase."""
+
     packet_id = 0x00
     state = ConnectionState.LOGIN
     direction = PacketDirection.CLIENTBOUND
 
-    reason: str = ''
+    reason: str = ""
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_string(self.reason)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'DisconnectLoginPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> DisconnectLoginPacket:
         return cls(reason=buf.read_string())
 
 
@@ -166,9 +179,11 @@ class DisconnectLoginPacket(Packet):
 # PLAY (Clientbound) — 1.8
 # ============================================================================
 
+
 @dataclass
 class JoinGamePacket(Packet):
     """Server sends join game info on first load into world."""
+
     packet_id = 0x01
     state = ConnectionState.PLAY
     direction = PacketDirection.CLIENTBOUND
@@ -178,7 +193,7 @@ class JoinGamePacket(Packet):
     dimension: int = 0
     difficulty: int = 0
     max_players: int = 20
-    level_type: str = 'default'
+    level_type: str = "default"
     reduced_debug_info: bool = False
     is_hardcore: bool = False
 
@@ -192,7 +207,7 @@ class JoinGamePacket(Packet):
         buf.write_bool(self.reduced_debug_info)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'JoinGamePacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> JoinGamePacket:
         entity_id = buf.read_int()
         gm_raw = buf.read_ubyte()
         is_hardcore = bool(gm_raw & 0x08)
@@ -203,21 +218,26 @@ class JoinGamePacket(Packet):
         level_type = buf.read_string(16)
         reduced_debug = buf.read_bool()
         return cls(
-            entity_id=entity_id, game_mode=game_mode,
-            dimension=dimension, difficulty=difficulty,
-            max_players=max_players, level_type=level_type,
-            reduced_debug_info=reduced_debug, is_hardcore=is_hardcore,
+            entity_id=entity_id,
+            game_mode=game_mode,
+            dimension=dimension,
+            difficulty=difficulty,
+            max_players=max_players,
+            level_type=level_type,
+            reduced_debug_info=reduced_debug,
+            is_hardcore=is_hardcore,
         )
 
 
 @dataclass
 class ChatMessageClientboundPacket(Packet):
     """Server sends a chat message to client."""
+
     packet_id = 0x02
     state = ConnectionState.PLAY
     direction = PacketDirection.CLIENTBOUND
 
-    json_data: str = ''
+    json_data: str = ""
     position: int = 0  # 0=chat, 1=system, 2=game info
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
@@ -225,30 +245,32 @@ class ChatMessageClientboundPacket(Packet):
         buf.write_byte(self.position)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'ChatMessageClientboundPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> ChatMessageClientboundPacket:
         return cls(json_data=buf.read_string(32767), position=buf.read_byte())
 
 
 @dataclass
 class DisconnectPlayPacket(Packet):
     """Server kicks client during play phase."""
+
     packet_id = 0x40
     state = ConnectionState.PLAY
     direction = PacketDirection.CLIENTBOUND
 
-    reason: str = ''
+    reason: str = ""
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_string(self.reason)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'DisconnectPlayPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> DisconnectPlayPacket:
         return cls(reason=buf.read_string())
 
 
 @dataclass
 class UpdateHealthPacket(Packet):
     """Server updates player health/hunger/saturation."""
+
     packet_id = 0x06
     state = ConnectionState.PLAY
     direction = PacketDirection.CLIENTBOUND
@@ -263,7 +285,7 @@ class UpdateHealthPacket(Packet):
         buf.write_float(self.food_saturation)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'UpdateHealthPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> UpdateHealthPacket:
         return cls(
             health=buf.read_float(),
             food=buf.read_varint(),
@@ -274,6 +296,7 @@ class UpdateHealthPacket(Packet):
 @dataclass
 class RespawnPacket(Packet):
     """Server sends respawn info when player changes dimension or respawns."""
+
     packet_id = 0x07
     state = ConnectionState.PLAY
     direction = PacketDirection.CLIENTBOUND
@@ -281,7 +304,7 @@ class RespawnPacket(Packet):
     dimension: int = 0
     difficulty: int = 0
     game_mode: int = 0
-    level_type: str = 'default'
+    level_type: str = "default"
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_int(self.dimension)
@@ -290,7 +313,7 @@ class RespawnPacket(Packet):
         buf.write_string(self.level_type)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'RespawnPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> RespawnPacket:
         return cls(
             dimension=buf.read_int(),
             difficulty=buf.read_ubyte(),
@@ -302,6 +325,7 @@ class RespawnPacket(Packet):
 @dataclass
 class PlayerPositionAndLookClientboundPacket(Packet):
     """Server corrects player position/look."""
+
     packet_id = 0x08
     state = ConnectionState.PLAY
     direction = PacketDirection.CLIENTBOUND
@@ -324,10 +348,15 @@ class PlayerPositionAndLookClientboundPacket(Packet):
         buf.write_byte(self.flags)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'PlayerPositionAndLookClientboundPacket':
+    def decode(
+        cls, buf: PacketBuffer, protocol_version: int
+    ) -> PlayerPositionAndLookClientboundPacket:
         return cls(
-            x=buf.read_double(), y=buf.read_double(), z=buf.read_double(),
-            yaw=buf.read_float(), pitch=buf.read_float(),
+            x=buf.read_double(),
+            y=buf.read_double(),
+            z=buf.read_double(),
+            yaw=buf.read_float(),
+            pitch=buf.read_float(),
             flags=buf.read_byte(),
         )
 
@@ -336,26 +365,29 @@ class PlayerPositionAndLookClientboundPacket(Packet):
 # PLAY (Serverbound) — 1.8
 # ============================================================================
 
+
 @dataclass
 class ChatMessageServerboundPacket(Packet):
     """Client sends a chat message."""
+
     packet_id = 0x01
     state = ConnectionState.PLAY
     direction = PacketDirection.SERVERBOUND
 
-    message: str = ''
+    message: str = ""
 
     def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
         buf.write_string(self.message, 100)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'ChatMessageServerboundPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> ChatMessageServerboundPacket:
         return cls(message=buf.read_string(100))
 
 
 @dataclass
 class PlayerPositionAndLookServerboundPacket(Packet):
     """Client reports its position and look."""
+
     packet_id = 0x06
     state = ConnectionState.PLAY
     direction = PacketDirection.SERVERBOUND
@@ -376,16 +408,23 @@ class PlayerPositionAndLookServerboundPacket(Packet):
         buf.write_bool(self.on_ground)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'PlayerPositionAndLookServerboundPacket':
+    def decode(
+        cls, buf: PacketBuffer, protocol_version: int
+    ) -> PlayerPositionAndLookServerboundPacket:
         return cls(
-            x=buf.read_double(), y=buf.read_double(), z=buf.read_double(),
-            yaw=buf.read_float(), pitch=buf.read_float(), on_ground=buf.read_bool(),
+            x=buf.read_double(),
+            y=buf.read_double(),
+            z=buf.read_double(),
+            yaw=buf.read_float(),
+            pitch=buf.read_float(),
+            on_ground=buf.read_bool(),
         )
 
 
 @dataclass
 class KeepAliveClientboundPacket(Packet):
     """Server keepalive — 1.8 uses VarInt ID."""
+
     packet_id = 0x00
     state = ConnectionState.PLAY
     direction = PacketDirection.CLIENTBOUND
@@ -396,13 +435,14 @@ class KeepAliveClientboundPacket(Packet):
         buf.write_varint(self.keep_alive_id)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'KeepAliveClientboundPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> KeepAliveClientboundPacket:
         return cls(keep_alive_id=buf.read_varint())
 
 
 @dataclass
 class KeepAliveServerboundPacket(Packet):
     """Client keepalive response — 1.8 uses VarInt ID."""
+
     packet_id = 0x00
     state = ConnectionState.PLAY
     direction = PacketDirection.SERVERBOUND
@@ -413,19 +453,28 @@ class KeepAliveServerboundPacket(Packet):
         buf.write_varint(self.keep_alive_id)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'KeepAliveServerboundPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> KeepAliveServerboundPacket:
         return cls(keep_alive_id=buf.read_varint())
 
 
 # Register all packets
 for _cls in [
-    LoginStartPacket, EncryptionResponsePacket,
-    EncryptionRequestPacket, LoginSuccessPacket, SetCompressionPacketLogin,
+    LoginStartPacket,
+    EncryptionResponsePacket,
+    EncryptionRequestPacket,
+    LoginSuccessPacket,
+    SetCompressionPacketLogin,
     DisconnectLoginPacket,
-    JoinGamePacket, ChatMessageClientboundPacket, ChatMessageServerboundPacket,
-    PlayerPositionAndLookClientboundPacket, PlayerPositionAndLookServerboundPacket,
-    UpdateHealthPacket, RespawnPacket, DisconnectPlayPacket,
-    KeepAliveClientboundPacket, KeepAliveServerboundPacket,
+    JoinGamePacket,
+    ChatMessageClientboundPacket,
+    ChatMessageServerboundPacket,
+    PlayerPositionAndLookClientboundPacket,
+    PlayerPositionAndLookServerboundPacket,
+    UpdateHealthPacket,
+    RespawnPacket,
+    DisconnectPlayPacket,
+    KeepAliveClientboundPacket,
+    KeepAliveServerboundPacket,
 ]:
     _registry.register(_cls)
 

@@ -8,37 +8,62 @@ chat max length (256 → 256), and updates changed packet IDs.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from mindpy.protocol.codec import ProtocolRegistry
 from mindpy.protocol.packets import Packet, PacketDirection, PacketRegistry
 from mindpy.protocol.states import ConnectionState
-from mindpy.protocol.types import PacketBuffer
 from mindpy.protocol.versions.base import (
-    HandshakePacket, StatusRequestPacket, StatusResponsePacket,
-    PingRequestPacket, PingResponsePacket,
+    HandshakePacket,
+    PingRequestPacket,
+    PingResponsePacket,
+    StatusRequestPacket,
+    StatusResponsePacket,
 )
 from mindpy.protocol.versions.v47 import (
-    LoginStartPacket, EncryptionResponsePacket,
-    EncryptionRequestPacket, LoginSuccessPacket, SetCompressionPacketLogin,
-    ChatMessageClientboundPacket, ChatMessageServerboundPacket,
-    PlayerPositionAndLookClientboundPacket, PlayerPositionAndLookServerboundPacket,
-    UpdateHealthPacket, RespawnPacket,
-    DisconnectPlayPacket, DisconnectLoginPacket, JoinGamePacket,
+    ChatMessageClientboundPacket,
+    ChatMessageServerboundPacket,
+    DisconnectLoginPacket,
+    DisconnectPlayPacket,
+    EncryptionRequestPacket,
+    EncryptionResponsePacket,
+    JoinGamePacket,
+    LoginStartPacket,
+    LoginSuccessPacket,
+    PlayerPositionAndLookClientboundPacket,
+    PlayerPositionAndLookServerboundPacket,
+    RespawnPacket,
+    SetCompressionPacketLogin,
+    UpdateHealthPacket,
 )
+
+if TYPE_CHECKING:
+    from mindpy.protocol.types import PacketBuffer
 
 PROTOCOL_VERSION = 340
 _registry = PacketRegistry()
 
 # Re-register unchanged packets
 for _cls in [
-    HandshakePacket, StatusRequestPacket, StatusResponsePacket,
-    PingRequestPacket, PingResponsePacket,
-    LoginStartPacket, EncryptionResponsePacket,
-    EncryptionRequestPacket, LoginSuccessPacket, SetCompressionPacketLogin,
+    HandshakePacket,
+    StatusRequestPacket,
+    StatusResponsePacket,
+    PingRequestPacket,
+    PingResponsePacket,
+    LoginStartPacket,
+    EncryptionResponsePacket,
+    EncryptionRequestPacket,
+    LoginSuccessPacket,
+    SetCompressionPacketLogin,
     DisconnectLoginPacket,
-    JoinGamePacket, ChatMessageClientboundPacket, ChatMessageServerboundPacket,
-    PlayerPositionAndLookClientboundPacket, PlayerPositionAndLookServerboundPacket,
-    UpdateHealthPacket, RespawnPacket, DisconnectPlayPacket,
+    JoinGamePacket,
+    ChatMessageClientboundPacket,
+    ChatMessageServerboundPacket,
+    PlayerPositionAndLookClientboundPacket,
+    PlayerPositionAndLookServerboundPacket,
+    UpdateHealthPacket,
+    RespawnPacket,
+    DisconnectPlayPacket,
 ]:
     _registry.register(_cls)
 
@@ -46,9 +71,11 @@ for _cls in [
 # --- 1.12.2 OVERRIDES ---
 # KeepAlive uses int64 (long) not VarInt, and packet IDs changed.
 
+
 @dataclass
 class KeepAliveClientboundPacket(Packet):
     """Server keepalive — 1.12.2 uses long ID."""
+
     packet_id = 0x1F
     state = ConnectionState.PLAY
     direction = PacketDirection.CLIENTBOUND
@@ -59,13 +86,14 @@ class KeepAliveClientboundPacket(Packet):
         buf.write_long(self.keep_alive_id)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'KeepAliveClientboundPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> KeepAliveClientboundPacket:
         return cls(keep_alive_id=buf.read_long())
 
 
 @dataclass
 class KeepAliveServerboundPacket(Packet):
     """Client keepalive response — 1.12.2 uses long ID."""
+
     packet_id = 0x0B
     state = ConnectionState.PLAY
     direction = PacketDirection.SERVERBOUND
@@ -76,18 +104,19 @@ class KeepAliveServerboundPacket(Packet):
         buf.write_long(self.keep_alive_id)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'KeepAliveServerboundPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> KeepAliveServerboundPacket:
         return cls(keep_alive_id=buf.read_long())
 
 
 @dataclass
 class ClientSettingsPacket(Packet):
     """Client configuration: locale, view distance, chat mode."""
+
     packet_id = 0x04
     state = ConnectionState.PLAY
     direction = PacketDirection.SERVERBOUND
 
-    locale: str = 'en_US'
+    locale: str = "en_US"
     view_distance: int = 10
     chat_mode: int = 0
     chat_colors: bool = True
@@ -103,7 +132,7 @@ class ClientSettingsPacket(Packet):
         buf.write_varint(self.main_hand)
 
     @classmethod
-    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'ClientSettingsPacket':
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> ClientSettingsPacket:
         return cls()  # Serverbound only
 
 

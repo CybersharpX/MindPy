@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from typing import Dict, Generic, Iterable, Iterator, List, Optional, Set, Tuple, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
-T = TypeVar('T')
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+T = TypeVar("T")
 
 # Grid cell type: (ix, iy, iz)
-CellKey = Tuple[int, int, int]
+CellKey = tuple[int, int, int]
 
 
-class SpatialIndex(Generic[T]):
+class SpatialIndex[T]:
     """
     3D grid-based spatial index.
 
@@ -31,8 +34,8 @@ class SpatialIndex(Generic[T]):
 
     def __init__(self, cell_size: float = 16.0) -> None:
         self._cell_size = cell_size
-        self._cells: Dict[CellKey, Dict[str, T]] = defaultdict(dict)
-        self._item_cells: Dict[str, CellKey] = {}  # item_key -> cell
+        self._cells: dict[CellKey, dict[str, T]] = defaultdict(dict)
+        self._item_cells: dict[str, CellKey] = {}  # item_key -> cell
 
     def _to_cell(self, x: float, y: float, z: float) -> CellKey:
         """Convert world coords to cell index."""
@@ -95,7 +98,6 @@ class SpatialIndex(Generic[T]):
             cx, cy, cz: Center position
             radius: Search radius
         """
-        r_sq = radius * radius
         # Expand search to all cells that could overlap the sphere
         cell_radius = int(math.ceil(radius / self._cell_size)) + 1
         cx_i, cy_i, cz_i = self._to_cell(cx, cy, cz)
@@ -104,13 +106,16 @@ class SpatialIndex(Generic[T]):
             for dy in range(-cell_radius, cell_radius + 1):
                 for dz in range(-cell_radius, cell_radius + 1):
                     cell = (cx_i + dx, cy_i + dy, cz_i + dz)
-                    for item in self._cells.get(cell, {}).values():
-                        yield item
+                    yield from self._cells.get(cell, {}).values()
 
     def query_box(
         self,
-        min_x: float, min_y: float, min_z: float,
-        max_x: float, max_y: float, max_z: float,
+        min_x: float,
+        min_y: float,
+        min_z: float,
+        max_x: float,
+        max_y: float,
+        max_z: float,
     ) -> Iterator[T]:
         """
         Yield all items within an axis-aligned bounding box.
@@ -134,7 +139,7 @@ class SpatialIndex(Generic[T]):
         cz: float,
         max_radius: float,
         position_fn,
-    ) -> Optional[T]:
+    ) -> T | None:
         """
         Find the nearest item to a point.
 
@@ -146,7 +151,7 @@ class SpatialIndex(Generic[T]):
         Returns:
             Nearest item or None.
         """
-        best: Optional[T] = None
+        best: T | None = None
         best_dist_sq = max_radius * max_radius
 
         for item in self.query_sphere(cx, cy, cz, max_radius):

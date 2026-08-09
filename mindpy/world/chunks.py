@@ -11,11 +11,10 @@ A 21×21 chunk view distance uses ~85 MB — similar to vanilla Minecraft.
 from __future__ import annotations
 
 import numpy as np
-from typing import Dict, List, Optional, Tuple, Iterator
 
+from mindpy.logging import get_logger
 from mindpy.navigation.movement import Position
 from mindpy.world.block_registry import BlockInfo, get_block_registry
-from mindpy.logging import get_logger
 
 # Chunk dimensions
 SECTION_WIDTH = 16
@@ -39,7 +38,7 @@ class ChunkSection:
     Memory: 4096 × 2 bytes = 8 KB per section.
     """
 
-    __slots__ = ('_blocks', 'non_air_count', 'section_y')
+    __slots__ = ("_blocks", "non_air_count", "section_y")
 
     def __init__(self, section_y: int) -> None:
         """
@@ -49,8 +48,7 @@ class ChunkSection:
             section_y: Y section index (e.g. 0 = bottom section).
         """
         self._blocks: np.ndarray = np.zeros(
-            (SECTION_HEIGHT, SECTION_DEPTH, SECTION_WIDTH),
-            dtype=np.uint16
+            (SECTION_HEIGHT, SECTION_DEPTH, SECTION_WIDTH), dtype=np.uint16
         )
         self.non_air_count: int = 0
         self.section_y: int = section_y
@@ -107,7 +105,7 @@ class ChunkSection:
         elif data.shape == (SECTION_HEIGHT, SECTION_DEPTH, SECTION_WIDTH):
             self._blocks[:] = data
         else:
-            raise ValueError(f'Expected shape (4096,) or (16,16,16), got {data.shape}')
+            raise ValueError(f"Expected shape (4096,) or (16,16,16), got {data.shape}")
         self.non_air_count = int(np.count_nonzero(self._blocks))
 
     def load_from_bytes(self, raw: bytes) -> None:
@@ -117,10 +115,10 @@ class ChunkSection:
         Args:
             raw: 8192 bytes (4096 × 2 bytes, little-endian uint16)
         """
-        arr = np.frombuffer(raw, dtype='<u2').astype(np.uint16)
+        arr = np.frombuffer(raw, dtype="<u2").astype(np.uint16)
         self.load_from_array(arr)
 
-    def find_blocks(self, state_id: int) -> List[Tuple[int, int, int]]:
+    def find_blocks(self, state_id: int) -> list[tuple[int, int, int]]:
         """
         Find all positions with a given state ID (vectorized).
 
@@ -128,7 +126,7 @@ class ChunkSection:
             List of (local_x, local_y, local_z) tuples.
         """
         ys, zs, xs = np.where(self._blocks == state_id)
-        return list(zip(xs.tolist(), ys.tolist(), zs.tolist()))
+        return list(zip(xs.tolist(), ys.tolist(), zs.tolist(), strict=False))
 
     def find_blocks_mask(self, state_ids: np.ndarray | list) -> np.ndarray:
         """
@@ -144,7 +142,7 @@ class ChunkSection:
         return np.isin(self._blocks, ids)
 
     def __repr__(self) -> str:
-        return f'ChunkSection(y={self.section_y}, non_air={self.non_air_count})'
+        return f"ChunkSection(y={self.section_y}, non_air={self.non_air_count})"
 
 
 class Chunk:
@@ -176,7 +174,7 @@ class Chunk:
         self.min_y = min_y
         self.sections_count = sections_count
         # Sparse section storage — None for all-air sections
-        self._sections: List[Optional[ChunkSection]] = [None] * sections_count
+        self._sections: list[ChunkSection | None] = [None] * sections_count
         self.loaded = False
         self.modified = False
 
@@ -231,7 +229,7 @@ class Chunk:
         section.set(local_x, self._local_y(world_y), local_z, state_id)
         self.modified = True
 
-    def get_section(self, section_index: int) -> Optional[ChunkSection]:
+    def get_section(self, section_index: int) -> ChunkSection | None:
         """Get a ChunkSection by index."""
         if 0 <= section_index < self.sections_count:
             return self._sections[section_index]
@@ -242,7 +240,7 @@ class Chunk:
         if 0 <= section_index < self.sections_count:
             self._sections[section_index] = section
 
-    def find_blocks(self, state_id: int) -> List[Tuple[int, int, int]]:
+    def find_blocks(self, state_id: int) -> list[tuple[int, int, int]]:
         """
         Find all world positions of a given block state in this chunk.
 
@@ -259,11 +257,13 @@ class Chunk:
             local_positions = section.find_blocks(state_id)
             section_min_y = self.min_y + si * 16
             for lx, ly, lz in local_positions:
-                results.append((
-                    world_x_base + lx,
-                    section_min_y + ly,
-                    world_z_base + lz,
-                ))
+                results.append(
+                    (
+                        world_x_base + lx,
+                        section_min_y + ly,
+                        world_z_base + lz,
+                    )
+                )
         return results
 
     def is_empty(self) -> bool:
@@ -275,7 +275,7 @@ class Chunk:
         return sum(s.non_air_count for s in self._sections if s is not None)
 
     def __repr__(self) -> str:
-        return f'Chunk({self.chunk_x}, {self.chunk_z}, loaded={self.loaded})'
+        return f"Chunk({self.chunk_x}, {self.chunk_z}, loaded={self.loaded})"
 
 
 class ChunkManager:
@@ -298,13 +298,13 @@ class ChunkManager:
             min_y: Minimum world Y (0 for 1.8, -64 for 1.18+)
             sections_count: Number of sections per chunk
         """
-        self._chunks: Dict[Tuple[int, int], Chunk] = {}
+        self._chunks: dict[tuple[int, int], Chunk] = {}
         self._min_y = min_y
         self._sections_count = sections_count
         self._loaded_radius = 5
         self._logger = get_logger(__name__)
 
-    def position_to_chunk(self, position: Position) -> Tuple[int, int]:
+    def position_to_chunk(self, position: Position) -> tuple[int, int]:
         """
         Convert a world position to chunk coordinates.
 
@@ -320,7 +320,7 @@ class ChunkManager:
         """Get the world position of a chunk's corner."""
         return Position(chunk_x * 16, 64, chunk_z * 16)
 
-    def get_chunk(self, chunk_x: int, chunk_z: int) -> Optional[Chunk]:
+    def get_chunk(self, chunk_x: int, chunk_z: int) -> Chunk | None:
         """Get a loaded chunk, or None if not loaded."""
         return self._chunks.get((chunk_x, chunk_z))
 
@@ -335,7 +335,7 @@ class ChunkManager:
                 sections_count=self._sections_count,
             )
             self._chunks[key] = chunk
-            self._logger.debug(f'Created chunk {chunk_x},{chunk_z}')
+            self._logger.debug(f"Created chunk {chunk_x},{chunk_z}")
         return self._chunks[key]
 
     def load_chunk(self, chunk_x: int, chunk_z: int) -> Chunk:
@@ -349,7 +349,7 @@ class ChunkManager:
         key = (chunk_x, chunk_z)
         if key in self._chunks:
             del self._chunks[key]
-            self._logger.debug(f'Unloaded chunk {chunk_x},{chunk_z}')
+            self._logger.debug(f"Unloaded chunk {chunk_x},{chunk_z}")
             return True
         return False
 
@@ -419,16 +419,14 @@ class ChunkManager:
         # Block at feet and head must be passable
         if self.is_solid(world_x, world_y, world_z):
             return False
-        if self.is_solid(world_x, world_y + 1, world_z):
-            return False
-        return True
+        return not self.is_solid(world_x, world_y + 1, world_z)
 
     def find_blocks_in_radius(
         self,
         center: Position,
         state_id: int,
         radius: int,
-    ) -> List[Tuple[int, int, int]]:
+    ) -> list[tuple[int, int, int]]:
         """
         Find all blocks of a given state ID within a radius.
 
@@ -459,7 +457,7 @@ class ChunkManager:
                         results.append((wx, wy, wz))
         return results
 
-    def load_around_position(self, position: Position) -> List[Chunk]:
+    def load_around_position(self, position: Position) -> list[Chunk]:
         """
         Ensure chunks around a position are loaded.
 
@@ -493,14 +491,15 @@ class ChunkManager:
         cx, cz = self.position_to_chunk(position)
         threshold = self._loaded_radius + extra_radius
         to_unload = [
-            (ccx, ccz) for (ccx, ccz) in self._chunks
+            (ccx, ccz)
+            for (ccx, ccz) in self._chunks
             if max(abs(ccx - cx), abs(ccz - cz)) > threshold
         ]
         for ccx, ccz in to_unload:
             self.unload_chunk(ccx, ccz)
         return len(to_unload)
 
-    def get_loaded_chunks(self) -> List[Chunk]:
+    def get_loaded_chunks(self) -> list[Chunk]:
         """Get all loaded chunks."""
         return list(self._chunks.values())
 
@@ -513,4 +512,4 @@ class ChunkManager:
         self._chunks.clear()
 
     def __repr__(self) -> str:
-        return f'ChunkManager(chunks={self.get_chunk_count()}, min_y={self._min_y})'
+        return f"ChunkManager(chunks={self.get_chunk_count()}, min_y={self._min_y})"
