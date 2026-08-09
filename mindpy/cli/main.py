@@ -26,7 +26,7 @@ def run(
     port: int = typer.Option(25565, help="Server port"),
     username: str = typer.Option("MindPyBot", help="Bot username"),
     config: Optional[str] = typer.Option(None, help="Config file path"),
-    log_level: str = typer.Option("INFO", help="Log level")
+    log_level: str = typer.Option("DEBUG", help="Log level")
 ):
     """
     Run a MindPy bot.

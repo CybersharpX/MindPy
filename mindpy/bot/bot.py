@@ -152,7 +152,32 @@ class Bot:
         self.logger.info(f'Connecting to {self.host}:{self.port} as {self.username}')
 
         try:
-            # Resolve codec for this protocol version
+            # Auto-detect server protocol version via ping
+            temp_conn = MinecraftConnection(
+                host=self.host,
+                port=self.port,
+                protocol_version=self.protocol_version,
+                registry=ProtocolRegistry.get(self.protocol_version).registry,
+            )
+            await temp_conn.connect()
+            orchestrator = LoginOrchestrator(
+                connection=temp_conn,
+                username=self.username,
+                auth_profile=self.auth_profile,
+                online_mode=self.online_mode,
+            )
+            server_info = await orchestrator.ping()
+            await temp_conn.close()
+
+            # Use detected protocol version
+            detected_version = server_info.protocol_version
+            self.logger.info(
+                f'Detected server version: {server_info.version_name} '
+                f'(protocol {detected_version})'
+            )
+            self.protocol_version = detected_version
+
+            # Resolve codec for detected protocol version
             codec = ProtocolRegistry.get(self.protocol_version)
 
             # Create and connect the low-level TCP connection

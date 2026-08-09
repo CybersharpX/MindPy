@@ -11,6 +11,7 @@ Key changes from 1.19.4:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 from mindpy.protocol.codec import ProtocolRegistry
 from mindpy.protocol.packets import Packet, PacketDirection, PacketRegistry
@@ -18,7 +19,7 @@ from mindpy.protocol.states import ConnectionState
 from mindpy.protocol.types import PacketBuffer
 from mindpy.protocol.versions.v762 import (
     LoginSuccessPacket, SetCompressionPacketLogin,
-    EncryptionRequestPacket, EncryptionResponsePacket, LoginStartPacket,
+    EncryptionRequestPacket, EncryptionResponsePacket,
     DisconnectLoginPacket, ClientSettingsPacket,
     TeleportConfirmPacket, PlayerPositionAndLookServerboundPacket,
     UpdateHealthPacket, RespawnPacket, DisconnectPlayPacket,
@@ -31,6 +32,33 @@ from mindpy.protocol.versions.base import (
 
 PROTOCOL_VERSION = 765
 _registry = PacketRegistry()
+
+
+@dataclass
+class LoginStartPacket(Packet):
+    """Login Start for 1.20+ - includes UUID for player profile."""
+    packet_id = 0x00
+    state = ConnectionState.LOGIN
+    direction = PacketDirection.SERVERBOUND
+
+    name: str = ''
+    uuid: Optional[str] = None
+
+    def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
+        buf.write_string(self.name)
+        # In offline mode, send empty UUID (all zeros)
+        import uuid as uuid_mod
+        if self.uuid:
+            buf.write_uuid(uuid_mod.UUID(self.uuid))
+        else:
+            buf.write_uuid(uuid_mod.UUID('00000000-0000-0000-0000-000000000000'))
+
+    @classmethod
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'LoginStartPacket':
+        name = buf.read_string()
+        uuid = str(buf.read_uuid())
+        return cls(name=name, uuid=uuid)
+
 
 for _cls in [
     HandshakePacket, StatusRequestPacket, StatusResponsePacket,

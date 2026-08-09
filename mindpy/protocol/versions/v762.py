@@ -12,6 +12,7 @@ Key changes from 1.16.5:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 from mindpy.protocol.codec import ProtocolRegistry
 from mindpy.protocol.packets import Packet, PacketDirection, PacketRegistry
@@ -19,7 +20,7 @@ from mindpy.protocol.states import ConnectionState
 from mindpy.protocol.types import PacketBuffer
 from mindpy.protocol.versions.v754 import (
     LoginSuccessPacket, SetCompressionPacketLogin,
-    EncryptionRequestPacket, EncryptionResponsePacket, LoginStartPacket,
+    EncryptionRequestPacket, EncryptionResponsePacket,
     DisconnectLoginPacket, ClientSettingsPacket,
     TeleportConfirmPacket, PlayerPositionAndLookServerboundPacket,
     UpdateHealthPacket, RespawnPacket, DisconnectPlayPacket,
@@ -31,6 +32,37 @@ from mindpy.protocol.versions.base import (
 
 PROTOCOL_VERSION = 762
 _registry = PacketRegistry()
+
+
+@dataclass
+class LoginStartPacket(Packet):
+    """Login Start for 1.19+ - includes signature for signed chat."""
+    packet_id = 0x00
+    state = ConnectionState.LOGIN
+    direction = PacketDirection.SERVERBOUND
+
+    name: str = ''
+    signature: Optional[bytes] = None
+
+    def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
+        buf.write_string(self.name)
+        if self.signature:
+            buf.write_bool(True)
+            buf.write_varint(len(self.signature))
+            buf.write_bytes(self.signature)
+        else:
+            buf.write_bool(False)
+
+    @classmethod
+    def decode(cls, buf: PacketBuffer, protocol_version: int) -> 'LoginStartPacket':
+        name = buf.read_string()
+        has_sig = buf.read_bool()
+        signature = None
+        if has_sig:
+            sig_len = buf.read_varint()
+            signature = buf.read_bytes(sig_len)
+        return cls(name=name, signature=signature)
+
 
 for _cls in [
     HandshakePacket, StatusRequestPacket, StatusResponsePacket,

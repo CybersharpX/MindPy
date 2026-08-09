@@ -195,7 +195,10 @@ class LoginOrchestrator:
         )
         if LoginStartCls is None:
             raise LoginError('LoginStart packet not registered for this protocol version')
-        await self._conn.send_packet(LoginStartCls(name=username))
+        packet = LoginStartCls(name=username)
+        self._logger.debug(f'LoginStart packet class: {LoginStartCls.__name__}')
+        self._logger.debug(f'LoginStart packet fields: {packet}')
+        await self._conn.send_packet(packet)
         self._logger.debug(f'LoginStart sent as {username!r}')
 
     async def _process_login_responses(self) -> None:
@@ -229,10 +232,18 @@ class LoginOrchestrator:
                 await self._handle_encryption_request(buf)
 
             elif packet_id == 0x02:
-                # Login Success
-                uuid_str = buf.read_string(36)
-                username = buf.read_string(16)
-                self._logger.info(f'Login successful: {username!r} ({uuid_str})')
+                # Login Success - use packet class for proper decoding
+                LoginSuccessCls = codec.registry.get(
+                    ConnectionState.LOGIN, PacketDirection.CLIENTBOUND, 0x02
+                )
+                if LoginSuccessCls:
+                    packet = LoginSuccessCls.decode(buf, self._conn.protocol_version)
+                    self._logger.info(f'Login successful: {packet.username!r} ({packet.uuid})')
+                else:
+                    # Fallback to manual decode for older protocols
+                    uuid_str = buf.read_string(36)
+                    username = buf.read_string(16)
+                    self._logger.info(f'Login successful: {username!r} ({uuid_str})')
                 self._conn.set_state(ConnectionState.PLAY)
                 # Start background packet reader
                 self._conn.start_reading()
