@@ -17,6 +17,29 @@ from mindpy.events.event import EventPriority, EventTypes
 from mindpy.events.handler import handler
 from mindpy.plugins import Plugin, PluginManager
 
+# Import exceptions
+from mindpy.exceptions import (
+    ActionError,
+    AuthenticationError,
+    BlockNotFound,
+    CombatError,
+    ConnectionError,
+    ContainerError,
+    CraftingError,
+    EntityNotFound,
+    InteractionError,
+    InventoryError,
+    MindPyError,
+    NavigationError,
+    OperationCancelled,
+    PathNotFound,
+    PluginError,
+    ProtocolError,
+    StateError,
+    TaskError,
+    TimeoutError,
+)
+
 __all__ = [
     "__version__",
     "__author__",
@@ -35,4 +58,24 @@ __all__ = [
     "Config",
     "Plugin",
     "PluginManager",
+    # Exceptions
+    "MindPyError",
+    "ConnectionError",
+    "ProtocolError",
+    "AuthenticationError",
+    "NavigationError",
+    "PathNotFound",
+    "ActionError",
+    "InventoryError",
+    "CraftingError",
+    "InteractionError",
+    "EntityNotFound",
+    "BlockNotFound",
+    "OperationCancelled",
+    "ContainerError",
+    "CombatError",
+    "TaskError",
+    "PluginError",
+    "StateError",
+    "TimeoutError",
 ]

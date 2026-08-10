@@ -41,7 +41,6 @@ from mindpy.protocol.versions.v765 import (
     LoginAcknowledgedPacket,
     LoginStartPacket,
     LoginSuccessPacket,
-    PlayerPositionAndLookServerboundPacket,
     RespawnPacket,
     SetCompressionPacketLogin,
     SystemChatMessagePacket,
@@ -70,7 +69,6 @@ for _cls in [
     DisconnectLoginPacket,
     ClientSettingsPacket,
     TeleportConfirmPacket,
-    PlayerPositionAndLookServerboundPacket,
     UpdateHealthPacket,
     RespawnPacket,
     DisconnectPlayPacket,
@@ -115,6 +113,41 @@ class KeepAliveServerboundPacket(Packet):
     @classmethod
     def decode(cls, buf: PacketBuffer, protocol_version: int) -> KeepAliveServerboundPacket:
         return cls(keep_alive_id=buf.read_long())
+
+
+@dataclass
+class PlayerPositionAndLookServerboundPacket(Packet):
+    packet_id = 0x1B
+    state = ConnectionState.PLAY
+    direction = PacketDirection.SERVERBOUND
+
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    yaw: float = 0.0
+    pitch: float = 0.0
+    on_ground: bool = True
+
+    def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
+        buf.write_double(self.x)
+        buf.write_double(self.y)
+        buf.write_double(self.z)
+        buf.write_float(self.yaw)
+        buf.write_float(self.pitch)
+        buf.write_bool(self.on_ground)
+
+    @classmethod
+    def decode(
+        cls, buf: PacketBuffer, protocol_version: int
+    ) -> PlayerPositionAndLookServerboundPacket:
+        return cls(
+            x=buf.read_double(),
+            y=buf.read_double(),
+            z=buf.read_double(),
+            yaw=buf.read_float(),
+            pitch=buf.read_float(),
+            on_ground=buf.read_bool(),
+        )
 
 
 @dataclass
@@ -185,6 +218,7 @@ class JoinGamePacket(Packet):
 for _cls in [
     KeepAliveClientboundPacket,
     KeepAliveServerboundPacket,
+    PlayerPositionAndLookServerboundPacket,
     PlayerPositionAndLookClientboundPacket,
     JoinGamePacket,
 ]:

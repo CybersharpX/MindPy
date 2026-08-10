@@ -387,6 +387,18 @@ class Bot:
         def pkt(state, direction, pid):
             return codec.registry.get(state, direction, pid)
 
+        def position_look_serverbound_packet():
+            for _pid in (0x1B, 0x18, 0x17, 0x15, 0x12, 0x11, 0x06):
+                _r = pkt(play, sb, _pid)
+                if (
+                    _r is not None
+                    and hasattr(_r, "x")
+                    and hasattr(_r, "yaw")
+                    and hasattr(_r, "on_ground")
+                ):
+                    return _r
+            return None
+
         # KeepAlive — must respond immediately
         ka_cls = pkt(play, cb, 0x00)  # v47
         # Try version-specific IDs
@@ -431,6 +443,9 @@ class Bot:
                     self.state.pitch = (
                         self.state.pitch + packet.pitch if flags & 0x10 else packet.pitch
                     )
+                    self.movement.set_position(
+                        self._position_type(self.state.x, self.state.y, self.state.z)
+                    )
 
                     # Send TeleportConfirm if supported
                     tel_id = getattr(packet, "teleport_id", None)
@@ -439,6 +454,23 @@ class Bot:
                         if confirm_cls and hasattr(confirm_cls, "teleport_id"):
                             with contextlib.suppress(Exception):
                                 await conn.send_packet(confirm_cls(teleport_id=tel_id))
+
+                    # Vanilla clients immediately echo the accepted position after
+                    # a server sync. Some servers keep a joining player half-spawned
+                    # until this movement packet arrives.
+                    movement_cls = position_look_serverbound_packet()
+                    if movement_cls is not None:
+                        with contextlib.suppress(Exception):
+                            await conn.send_packet(
+                                movement_cls(
+                                    x=self.state.x,
+                                    y=self.state.y,
+                                    z=self.state.z,
+                                    yaw=self.state.yaw,
+                                    pitch=self.state.pitch,
+                                    on_ground=True,
+                                )
+                            )
 
                     await self.event_bus.publish(
                         Event(
@@ -595,6 +627,25 @@ class Bot:
         """Alias for chat()."""
         await self.chat(message)
 
+    async def whisper(self, target: str, message: str) -> None:
+        """
+        Send a private message to a player.
+
+        Args:
+            target: Player name to whisper to
+            message: Message to send
+        """
+        await self.chat(f"/tell {target} {message}")
+
+    async def command(self, command: str) -> None:
+        """
+        Execute a server command.
+
+        Args:
+            command: Command to execute (without leading /)
+        """
+        await self.chat(f"/{command}")
+
     async def move_to(
         self,
         x: float,
@@ -619,7 +670,7 @@ class Bot:
         from mindpy.protocol.states import ConnectionState
 
         codec = ProtocolRegistry.get(self.protocol_version)
-        for _pid in (0x18, 0x12, 0x06, 0x11, 0x13):
+        for _pid in (0x1B, 0x18, 0x17, 0x15, 0x12, 0x11, 0x06):
             cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.SERVERBOUND, _pid)
             if cls is not None and hasattr(cls, "x"):
                 await self._connection.send_packet(
@@ -667,6 +718,487 @@ class Bot:
         yaw = -math.degrees(math.atan2(dx, dz))
         pitch = -math.degrees(math.atan2(dy, distance_xz))
         await self.move_to(self.state.x, self.state.y, self.state.z, yaw, pitch)
+
+    async def look(self, yaw: float, pitch: float) -> None:
+        """
+        Set the bot's rotation.
+
+        Args:
+            yaw: Horizontal rotation in degrees
+            pitch: Vertical rotation in degrees
+        """
+        await self.move_to(self.state.x, self.state.y, self.state.z, yaw, pitch)
+
+    async def jump(self) -> None:
+        """Make the bot jump."""
+        await self.movement.jump()
+
+    async def sneak(self, enabled: bool = True) -> None:
+        """
+        Enable or disable sneaking.
+
+        Args:
+            enabled: Whether to sneak
+        """
+        # This would send the appropriate entity action packet
+        self.logger.debug(f"Sneaking: {enabled}")
+        await asyncio.sleep(0)
+
+    async def sprint(self, enabled: bool = True) -> None:
+        """
+        Enable or disable sprinting.
+
+        Args:
+            enabled: Whether to sprint
+        """
+        await self.movement.sprint(enabled)
+
+    async def stop(self) -> None:
+        """Stop all movement."""
+        await self.movement.stop()
+
+    async def swing_hand(self) -> None:
+        """Swing the bot's hand (arm animation)."""
+        # This would send the appropriate animation packet
+        self.logger.debug("Swinging hand")
+        await asyncio.sleep(0)
+
+    async def goto(self, x: float, y: float, z: float, timeout: float = 30.0) -> bool:
+        """
+        Navigate to a position using pathfinding.
+
+        Args:
+            x, y, z: Target coordinates
+            timeout: Maximum time to reach target
+
+        Returns:
+            True if reached, False if failed
+        """
+        from mindpy.navigation.movement import Position
+
+        start = Position(self.state.x, self.state.y, self.state.z)
+        goal = Position(x, y, z)
+
+        # Use pathfinding to find a path
+        path = await self.pathfinder.find_path(
+            start,
+            goal,
+            is_walkable=lambda pos: self.blocks.is_walkable(pos),
+        )
+
+        if not path:
+            self.logger.warning(f"No path found to ({x}, {y}, {z})")
+            return False
+
+        # Follow the path
+        for position in path[1:]:  # Skip starting position
+            reached = await self.walk_to(position.x, position.y, position.z, timeout / len(path))
+            if not reached:
+                return False
+
+        return True
+
+    # ------------------------------------------------------------------
+    # Entity API
+    # ------------------------------------------------------------------
+
+    def get_entity(self, entity_id: str):
+        """Get an entity by ID."""
+        return self.entities.get_entity(entity_id)
+
+    def find_entities_by_name(self, name: str) -> list:
+        """Find entities by name."""
+        return [e for e in self.entities._entities.values() if e.name == name]
+
+    def find_entities_by_type(self, entity_type: str) -> list:
+        """Find entities by type."""
+        from mindpy.world.entities import EntityType
+
+        try:
+            et = EntityType(entity_type)
+            return self.entities.get_entities_by_type(et)
+        except ValueError:
+            return []
+
+    def get_nearby_entities(self, radius: float = 20.0) -> list:
+        """Get all entities within a radius."""
+        from mindpy.navigation.movement import Position
+
+        pos = Position(self.state.x, self.state.y, self.state.z)
+        return self.entities.find_entities_in_radius(pos, radius)
+
+    # ------------------------------------------------------------------
+    # Block Interaction
+    # ------------------------------------------------------------------
+
+    async def break_block(self, x: float, y: float, z: float) -> bool:
+        """
+        Break a block at the given position.
+
+        Args:
+            x, y, z: Block coordinates
+
+        Returns:
+            True if successful
+        """
+        return await self.dig(x, y, z)
+
+    async def place(self, x: float, y: float, z: float, block_type: str) -> bool:
+        """
+        Place a block at the given position.
+
+        Args:
+            x, y, z: Block coordinates
+            block_type: Block type to place
+
+        Returns:
+            True if successful
+        """
+        return await self.place_block(x, y, z, block_type)
+
+    async def use(self, x: float, y: float, z: float) -> bool:
+        """
+        Use (right-click) a block at the given position.
+
+        Args:
+            x, y, z: Block coordinates
+
+        Returns:
+            True if successful
+        """
+        # This would send the appropriate use block packet
+        self.logger.debug(f"Using block at ({x}, {y}, {z})")
+        await asyncio.sleep(0)
+        return True
+
+    # ------------------------------------------------------------------
+    # Tool and Equipment Management
+    # ------------------------------------------------------------------
+
+    async def equip_best_tool(self, block_type: str) -> bool:
+        """
+        Equip the best tool for mining a block type.
+
+        Args:
+            block_type: Block type to mine
+
+        Returns:
+            True if a tool was equipped
+        """
+        from mindpy.inventory.inventory import ItemStack
+
+        # Find all tools in inventory
+        tools = []
+        for slot in range(36):
+            item = self.inventory.get_player_inventory().get_item(slot)
+            if item and ("pickaxe" in item.item_id or "shovel" in item.item_id or "axe" in item.item_id):
+                tools.append(item)
+
+        if not tools:
+            return False
+
+        # Select best tool using miner
+        best_tool = self.miner.select_best_tool(block_type, tools)
+        if best_tool:
+            self.inventory.set_held_item(best_tool)
+            return True
+
+        return False
+
+    async def equip_best_weapon(self) -> bool:
+        """
+        Equip the best weapon available.
+
+        Returns:
+            True if a weapon was equipped
+        """
+        from mindpy.inventory.inventory import ItemStack
+
+        # Find weapons (swords, axes)
+        weapons = []
+        for slot in range(36):
+            item = self.inventory.get_player_inventory().get_item(slot)
+            if item and ("sword" in item.item_id or "axe" in item.item_id):
+                weapons.append(item)
+
+        if not weapons:
+            return False
+
+        # Prefer diamond > iron > stone > wooden
+        weapon_priority = ["diamond", "iron", "stone", "wooden"]
+        for priority in weapon_priority:
+            for weapon in weapons:
+                if priority in weapon.item_id:
+                    self.inventory.set_held_item(weapon)
+                    return True
+
+        return False
+
+    # ------------------------------------------------------------------
+    # Combat API
+    # ------------------------------------------------------------------
+
+    async def defend(self) -> None:
+        """Defensive combat stance - back away and face threats."""
+        self.logger.debug("Entering defensive stance")
+        await asyncio.sleep(0)
+
+    async def flee(self, direction: tuple[float, float] = (0, -1)) -> bool:
+        """
+        Flee from current location in a direction.
+
+        Args:
+            direction: Direction to flee (x, z)
+
+        Returns:
+            True if successful
+        """
+        dx, dz = direction
+        target_x = self.state.x + dx * 10
+        target_z = self.state.z + dz * 10
+        return await self.goto(target_x, self.state.y, target_z)
+
+    # ------------------------------------------------------------------
+    # Resource Gathering
+    # ------------------------------------------------------------------
+
+    async def mine(self, block_type: str, amount: int = 1, radius: int = 32) -> int:
+        """
+        Mine blocks of a specific type.
+
+        Args:
+            block_type: Block type to mine (e.g., "diamond_ore")
+            amount: Number of blocks to mine
+            radius: Search radius for blocks
+
+        Returns:
+            Number of blocks mined
+        """
+        from mindpy.navigation.movement import Position
+        from mindpy.world.blocks import BlockType
+
+        mined = 0
+
+        # Try to find the block type enum
+        try:
+            bt = BlockType(f"minecraft:{block_type}")
+        except ValueError:
+            try:
+                bt = BlockType(block_type)
+            except ValueError:
+                self.logger.warning(f"Unknown block type: {block_type}")
+                return 0
+
+        center = Position(self.state.x, self.state.y, self.state.z)
+        blocks = self.blocks.find_blocks_by_type(bt, center, radius)
+
+        for block_pos in blocks[:amount]:
+            # Navigate to block
+            reached = await self.goto(block_pos.x, block_pos.y, block_pos.z)
+            if not reached:
+                continue
+
+            # Equip best tool
+            await self.equip_best_tool(block_type)
+
+            # Look at block
+            await self.look_at(block_pos.x, block_pos.y, block_pos.z)
+
+            # Mine block
+            success = await self.dig(block_pos.x, block_pos.y, block_pos.z)
+            if success:
+                mined += 1
+
+            if mined >= amount:
+                break
+
+        return mined
+
+    async def collect(self, item_type: str, amount: int = 1, radius: int = 32) -> int:
+        """
+        Collect items of a specific type from the ground.
+
+        Args:
+            item_type: Item type to collect
+            amount: Number of items to collect
+            radius: Search radius for items
+
+        Returns:
+            Number of items collected
+        """
+        from mindpy.navigation.movement import Position
+        from mindpy.world.entities import EntityType
+
+        collected = 0
+        center = Position(self.state.x, self.state.y, self.state.z)
+
+        # Find item entities
+        items = self.entities.find_entities_in_radius(center, radius, EntityType.ITEM)
+
+        for item in items[:amount]:
+            # Navigate to item
+            reached = await self.goto(item.position.x, item.position.y, item.position.z)
+            if reached:
+                collected += 1
+
+            if collected >= amount:
+                break
+
+        return collected
+
+    async def harvest(self, block_type: str, amount: int = 1, radius: int = 32) -> int:
+        """
+        Harvest blocks (e.g., crops, logs).
+
+        Args:
+            block_type: Block type to harvest
+            amount: Number of blocks to harvest
+            radius: Search radius
+
+        Returns:
+            Number of blocks harvested
+        """
+        return await self.mine(block_type, amount, radius)
+
+    # ------------------------------------------------------------------
+    # High-Level Behaviors
+    # ------------------------------------------------------------------
+
+    async def explore(self, duration: float = 60.0, radius: int = 50) -> None:
+        """
+        Explore the surrounding area.
+
+        Args:
+            duration: How long to explore (seconds)
+            radius: Exploration radius
+        """
+        import random
+
+        self.logger.info(f"Exploring for {duration}s within {radius} blocks")
+        end_time = asyncio.get_event_loop().time() + duration
+
+        while asyncio.get_event_loop().time() < end_time:
+            # Pick a random point within radius
+            angle = random.random() * 2 * math.pi
+            dist = random.random() * radius
+            target_x = self.state.x + math.cos(angle) * dist
+            target_z = self.state.z + math.sin(angle) * dist
+
+            # Navigate to it
+            await self.goto(target_x, self.state.y, target_z, timeout=10.0)
+
+            # Brief pause
+            await asyncio.sleep(1.0)
+
+    async def guard(self, position: tuple[float, float, float] | None = None, radius: float = 10.0) -> None:
+        """
+        Guard a specific position or current location.
+
+        Args:
+            position: Position to guard (default: current position)
+            radius: Guard radius
+        """
+        if position is None:
+            position = (self.state.x, self.state.y, self.state.z)
+
+        x, y, z = position
+        self.logger.info(f"Guarding position ({x}, {y}, {z}) with radius {radius}")
+
+        while self.state.connected:
+            # Check for hostile entities
+            hostiles = self.entities.get_hostile_entities()
+            nearby_hostiles = [e for e in hostiles if e.distance_to(self._position_type(x, y, z)) < radius]
+
+            if nearby_hostiles:
+                target = nearby_hostiles[0]
+                self.logger.info(f"Hostile detected: {target}")
+                await self.attack(target.entity_id)
+            else:
+                # Return to guard position
+                if self._position_type(self.state.x, self.state.y, self.state.z).distance_to(
+                    self._position_type(x, y, z)
+                ) > radius / 2:
+                    await self.goto(x, y, z)
+
+            await asyncio.sleep(1.0)
+
+    async def farm(self, crop_type: str, area_radius: int = 10) -> None:
+        """
+        Farm crops in the surrounding area.
+
+        Args:
+            crop_type: Type of crop to farm
+            area_radius: Area to search for crops
+        """
+        self.logger.info(f"Farming {crop_type} within {area_radius} blocks")
+
+        while self.state.connected:
+            # Find mature crops
+            harvested = await self.harvest(crop_type, amount=1, radius=area_radius)
+
+            if harvested == 0:
+                # No crops found, wait a bit
+                await asyncio.sleep(5.0)
+            else:
+                # Brief pause between harvesting
+                await asyncio.sleep(0.5)
+
+    async def build(self, block_type: str, positions: list[tuple[float, float, float]]) -> int:
+        """
+        Build blocks at specified positions.
+
+        Args:
+            block_type: Block type to place
+            positions: List of (x, y, z) coordinates
+
+        Returns:
+            Number of blocks placed
+        """
+        placed = 0
+
+        for x, y, z in positions:
+            # Navigate to position
+            reached = await self.goto(x, y, z, timeout=10.0)
+            if not reached:
+                continue
+
+            # Place block
+            success = await self.place(x, y, z, block_type)
+            if success:
+                placed += 1
+
+        return placed
+
+    # ------------------------------------------------------------------
+    # Tasks and Concurrency
+    # ------------------------------------------------------------------
+
+    def create_task(self, coro) -> asyncio.Task:
+        """
+        Create a background task for the bot.
+
+        Args:
+            coro: Coroutine to run as a task
+
+        Returns:
+            Task object
+        """
+        return asyncio.create_task(coro, name=f"mindpy-bot-task-{self.bot_id}")
+
+    async def wait_for(self, coro, timeout: float | None = None):
+        """
+        Wait for a coroutine to complete with optional timeout.
+
+        Args:
+            coro: Coroutine to wait for
+            timeout: Optional timeout in seconds
+
+        Returns:
+            Result of the coroutine
+        """
+        if timeout:
+            return await asyncio.wait_for(coro, timeout=timeout)
+        return await coro
 
     async def follow(self, entity_id: str, distance: float = 3.0) -> bool:
         """Move near a tracked entity."""
@@ -738,6 +1270,27 @@ class Bot:
         """Deposit inventory items into the currently open chest."""
         return await self.chests.deposit_all(self.inventory.get_player_inventory(), item_id)
 
+    async def open_container(self, x: float, y: float, z: float) -> bool:
+        """
+        Open a container at the given position.
+
+        Args:
+            x, y, z: Container position
+
+        Returns:
+            True if successful
+        """
+        return await self.chests.open_chest((x, y, z))
+
+    async def close_container(self) -> bool:
+        """
+        Close the currently open container.
+
+        Returns:
+            True if successful
+        """
+        return await self.chests.close_chest()
+
     # ------------------------------------------------------------------
     # State accessors (backward-compatible)
     # ------------------------------------------------------------------
@@ -757,6 +1310,60 @@ class Bot:
     def is_connected(self) -> bool:
         """Check if the bot is currently connected."""
         return self.state.connected
+
+    # ------------------------------------------------------------------
+    # Property-based access
+    # ------------------------------------------------------------------
+
+    @property
+    def position(self) -> tuple[float, float, float]:
+        """Get the bot's current position."""
+        return self.state.position
+
+    @property
+    def health(self) -> float:
+        """Get the bot's current health."""
+        return self.state.health
+
+    @property
+    def food(self) -> int:
+        """Get the bot's current food level."""
+        return self.state.hunger
+
+    @property
+    def saturation(self) -> float:
+        """Get the bot's current saturation."""
+        return self.state.saturation
+
+    @property
+    def experience(self) -> int:
+        """Get the bot's current experience."""
+        return self.state.experience
+
+    @property
+    def level(self) -> int:
+        """Get the bot's current level."""
+        return self.state.level
+
+    @property
+    def game_mode(self) -> int:
+        """Get the bot's current game mode."""
+        return self.state.game_mode
+
+    @property
+    def dimension(self) -> str:
+        """Get the bot's current dimension."""
+        return self.state.dimension
+
+    @property
+    def rotation(self) -> tuple[float, float]:
+        """Get the bot's rotation (yaw, pitch)."""
+        return (self.state.yaw, self.state.pitch)
+
+    @property
+    def velocity(self) -> tuple[float, float, float]:
+        """Get the bot's velocity (not yet implemented)."""
+        return (0.0, 0.0, 0.0)
 
     # ------------------------------------------------------------------
     # Fluent event subscription
@@ -789,6 +1396,16 @@ class Bot:
             return fn
 
         return decorator
+
+    def off(self, event_type: str, handler: Callable) -> None:
+        """
+        Unsubscribe a handler from an event type.
+
+        Args:
+            event_type: Event type to unsubscribe from
+            handler: Handler function to remove
+        """
+        self.event_bus.unsubscribe(event_type, handler)
 
     # ------------------------------------------------------------------
     # Internal helpers

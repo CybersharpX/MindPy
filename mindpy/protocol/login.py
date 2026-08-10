@@ -212,8 +212,8 @@ class LoginOrchestrator:
         if login_start_cls is None:
             raise LoginError("LoginStart packet not registered for this protocol version")
         packet = login_start_cls(name=username)
-        self._logger.debug(f"LoginStart packet class: {login_start_cls.__name__}")
-        self._logger.debug(f"LoginStart packet fields: {packet}")
+        self._logger.trace(f"LoginStart packet class: {login_start_cls.__name__}")
+        self._logger.trace(f"LoginStart packet fields: {packet}")
         await self._conn.send_packet(packet)
         self._logger.debug(f"LoginStart sent as {username!r}")
 
@@ -233,7 +233,7 @@ class LoginOrchestrator:
 
         while True:
             packet_id, buf = await self._conn._read_raw_packet()
-            self._logger.debug(f"Login packet received: 0x{packet_id:02X}")
+            self._logger.trace(f"Login packet received: 0x{packet_id:02X}")
 
             if packet_id == 0x00:
                 # Disconnect (Login)
@@ -302,7 +302,7 @@ class LoginOrchestrator:
 
         while True:
             packet_id, buf = await self._conn._read_raw_packet()
-            self._logger.debug(f"Configuration packet received: 0x{packet_id:02X}")
+            self._logger.trace(f"Configuration packet received: 0x{packet_id:02X}")
 
             if packet_id == 0x01:
                 reason = buf.read_string()
@@ -321,7 +321,7 @@ class LoginOrchestrator:
                 await self._conn.send_packet(finish_cls())
                 self._conn.set_state(ConnectionState.PLAY)
                 self._conn.start_reading()
-                self._logger.debug("Configuration complete, transitioning to PLAY state")
+                self._logger.info("Configuration complete, transitioning to PLAY state")
                 return
 
             if packet_id == 0x03:
@@ -346,7 +346,7 @@ class LoginOrchestrator:
                     await self._conn.send_packet(pong_cls(payload=payload))
                 continue
 
-            self._logger.debug(f"Ignoring configuration packet 0x{packet_id:02X}")
+            self._logger.trace(f"Ignoring configuration packet 0x{packet_id:02X}")
 
     async def _handle_encryption_request(self, buf) -> None:
         """

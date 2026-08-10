@@ -188,7 +188,7 @@ class TaskManager:
         Returns:
             Task ID
         """
-        task_id = task.data.task_id if hasattr(task, "data") else task.task_id
+        task_id = str(task.data.task_id if hasattr(task, "data") else task.task_id)
         self._tasks[task_id] = task
         await self.enqueue_task(task_id)
         return task_id
@@ -262,6 +262,8 @@ class TaskManager:
             return False
 
         checkpoint = await task.suspend()
+        task_data = task.data if hasattr(task, "data") else task
+        task_data.checkpoint = checkpoint
 
         # Cancel running task if exists
         if task_id in self._running_tasks:
@@ -291,11 +293,15 @@ class TaskManager:
             True if resumed, False if not found
         """
         task = self._tasks.get(task_id)
-        if not task or task.status != TaskStatus.SUSPENDED:
+        if not task:
             return False
 
-        if task.checkpoint:
-            await task.resume(task.checkpoint)
+        task_data = task.data if hasattr(task, "data") else task
+        if task_data.status != TaskStatus.SUSPENDED:
+            return False
+
+        if task_data.checkpoint:
+            await task.resume(task_data.checkpoint)
 
         await self.enqueue_task(task_id)
 

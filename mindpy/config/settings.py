@@ -2,7 +2,7 @@
 Pydantic settings for MindPy configuration.
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings
 
 
@@ -20,13 +20,15 @@ class BotSettings(BaseModel):
 class LoggingSettings(BaseModel):
     """Logging configuration settings."""
 
+    model_config = ConfigDict(populate_by_name=True)
+
     level: str = "INFO"
     format: str = "{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}"
     rotation: str = "10 MB"
     retention: str = "30 days"
     console: bool = True
     file: str | None = None
-    json: bool = False
+    json_logs: bool = Field(False, alias="json")
 
 
 class AISettings(BaseModel):

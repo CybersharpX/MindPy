@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 from collections.abc import Awaitable, Callable
 
+from mindpy.logging import get_logger
 from mindpy.protocol.compression import compress_packet, decompress_packet
 from mindpy.protocol.encryption import AesCfb8
 from mindpy.protocol.packets import Packet, PacketDirection, PacketRegistry
@@ -60,7 +60,7 @@ class MinecraftConnection:
 
         # Packet handlers: packet_class -> handler coroutine
         self._handlers: dict[type, list[PacketHandler]] = {}
-        self._logger = logging.getLogger(__name__)
+        self._logger = get_logger(__name__)
 
     @property
     def state(self) -> ConnectionState:
@@ -131,7 +131,7 @@ class MinecraftConnection:
 
     def set_state(self, state: ConnectionState) -> None:
         """Transition to a new connection state."""
-        self._logger.debug(f"State: {self._state.value} -> {state.value}")
+        self._logger.trace(f"Connection state: {self._state.value} -> {state.value}")
         self._state = state
 
     async def send_packet(self, packet: Packet) -> None:
@@ -220,7 +220,7 @@ class MinecraftConnection:
                         self.protocol_version,
                     )
                 except EOFError as e:
-                    self._logger.warning(
+                    self._logger.trace(
                         "Skipping packet with incomplete decoder: "
                         f"state={self._state.value}, id=0x{packet_id:02X}, error={e}"
                     )
@@ -229,7 +229,7 @@ class MinecraftConnection:
                 if pkt is not None:
                     await self._dispatch(pkt)
                 else:
-                    self._logger.debug(
+                    self._logger.trace(
                         f"Unknown packet: state={self._state.value}, " f"id=0x{packet_id:02X}"
                     )
 

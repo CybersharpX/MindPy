@@ -29,7 +29,6 @@ from mindpy.protocol.versions.v762 import (
     EncryptionRequestPacket,
     EncryptionResponsePacket,
     LoginSuccessPacket,
-    PlayerPositionAndLookServerboundPacket,
     SetCompressionPacketLogin,
     TeleportConfirmPacket,
 )
@@ -117,6 +116,43 @@ class ClientInformationConfigurationPacket(Packet):
         cls, buf: PacketBuffer, protocol_version: int
     ) -> ClientInformationConfigurationPacket:
         return cls()
+
+
+@dataclass
+class PlayerPositionAndLookServerboundPacket(Packet):
+    """Client reports its accepted feet position and look in 1.20.4."""
+
+    packet_id = 0x18
+    state = ConnectionState.PLAY
+    direction = PacketDirection.SERVERBOUND
+
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    yaw: float = 0.0
+    pitch: float = 0.0
+    on_ground: bool = True
+
+    def encode(self, buf: PacketBuffer, protocol_version: int) -> None:
+        buf.write_double(self.x)
+        buf.write_double(self.y)
+        buf.write_double(self.z)
+        buf.write_float(self.yaw)
+        buf.write_float(self.pitch)
+        buf.write_bool(self.on_ground)
+
+    @classmethod
+    def decode(
+        cls, buf: PacketBuffer, protocol_version: int
+    ) -> PlayerPositionAndLookServerboundPacket:
+        return cls(
+            x=buf.read_double(),
+            y=buf.read_double(),
+            z=buf.read_double(),
+            yaw=buf.read_float(),
+            pitch=buf.read_float(),
+            on_ground=buf.read_bool(),
+        )
 
 
 for _cls in [
