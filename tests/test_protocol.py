@@ -156,6 +156,7 @@ class TestProtocolRegistry:
         position_cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.CLIENTBOUND, 0x3E)
         join_cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.CLIENTBOUND, 0x29)
         health_cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.CLIENTBOUND, 0x5B)
+        movement_cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.SERVERBOUND, 0x18)
 
         assert position_cls is not None
         assert position_cls.__name__ == "PlayerPositionAndLookClientboundPacket"
@@ -163,6 +164,19 @@ class TestProtocolRegistry:
         assert join_cls.__name__ == "JoinGamePacket"
         assert health_cls is not None
         assert health_cls.__name__ == "UpdateHealthPacket"
+        assert movement_cls is not None
+        assert movement_cls.__name__ == "PlayerPositionAndLookServerboundPacket"
+
+    def test_v769_separates_keepalive_and_movement_serverbound_ids(self) -> None:
+        codec = ProtocolRegistry.get(769)
+
+        keepalive_cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.SERVERBOUND, 0x18)
+        movement_cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.SERVERBOUND, 0x1B)
+
+        assert keepalive_cls is not None
+        assert keepalive_cls.__name__ == "KeepAliveServerboundPacket"
+        assert movement_cls is not None
+        assert movement_cls.__name__ == "PlayerPositionAndLookServerboundPacket"
 
     def test_handshake_packet_round_trip(self) -> None:
         from mindpy.protocol.versions.base import HandshakePacket

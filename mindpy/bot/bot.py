@@ -52,11 +52,22 @@ class BotState:
     game_mode: int = 0  # 0=survival, 1=creative, 2=adventure, 3=spectator
     entity_id: int = -1
     is_hardcore: bool = False
+    velocity_x: float = 0.0
+    velocity_y: float = 0.0
+    velocity_z: float = 0.0
+    effects: dict[str, Any] = None
+    permissions: dict[str, Any] = None
 
     @property
     def position(self) -> tuple[float, float, float]:
         """Convenience accessor returning (x, y, z)."""
         return self.x, self.y, self.z
+
+    def __post_init__(self) -> None:
+        if self.effects is None:
+            self.effects = {}
+        if self.permissions is None:
+            self.permissions = {}
 
 
 # ---------------------------------------------------------------------------
@@ -128,6 +139,13 @@ class Bot:
         self.logger = get_logger(__name__)
         self.bot_id = username
 
+        from mindpy.bot.api import (
+            BotTaskGroup,
+            EquipmentView,
+            NavigationView,
+            PlayerView,
+            WorldView,
+        )
         from mindpy.crafting import CraftingManager
         from mindpy.inventory import InventoryManager
         from mindpy.inventory.chest import ChestInteraction
@@ -146,6 +164,11 @@ class Bot:
         self.blocks.set_chunk_manager(self.chunks)
         self.entities = EntityManager()
         self._position_type = Position
+        self.player = PlayerView(self)
+        self.world = WorldView(self)
+        self.navigation = NavigationView(self)
+        self.equipment = EquipmentView(self.inventory)
+        self._tasks = BotTaskGroup()
 
         self.state = BotState()
         self._running = False
@@ -156,11 +179,30 @@ class Bot:
         # Protocol layer — created fresh on each connect()
         self._connection: Any | None = None  # MinecraftConnection
 
+    @property
+    def connection(self) -> Any | None:
+        """Low-level protocol connection, if connected."""
+        return self._connection
+
+    @property
+    def protocol(self) -> Any | None:
+        """Alias for the low-level protocol connection."""
+        return self._connection
+
+    @property
+    def connection_state(self) -> str:
+        """Human-readable connection state."""
+        if self._connection is not None and getattr(self._connection, "connected", False):
+            return "connected"
+        if self.state.connected:
+            return "connected"
+        return "disconnected"
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
 
-    async def connect(self) -> None:
+    async def _connect(self) -> None:
         """
         Connect to the Minecraft server and complete the login sequence.
 
@@ -313,7 +355,7 @@ class Bot:
             try:
                 if self.state.connected:
                     await self.disconnect()
-                await self.connect()
+                await self._connect()
                 self._reconnect_attempts = 0
                 return  # Success
             except Exception as e:
@@ -330,7 +372,7 @@ class Bot:
         event loop alive while the background packet reader does the work.
         """
         if not self.state.connected:
-            await self.connect()
+            await self._connect()
 
         while self._running:
             try:
@@ -644,16 +686,9 @@ class Bot:
         Args:
             command: Command to execute (without leading /)
         """
-        await self.chat(f"/{command}")
+        await self.chat(command if command.startswith("/") else f"/{command}")
 
-    async def move_to(
-        self,
-        x: float,
-        y: float,
-        z: float,
-        yaw: float = 0.0,
-        pitch: float = 0.0,
-    ) -> None:
+    async def move_to(self, *args: Any, yaw: float = 0.0, pitch: float = 0.0) -> None:
         """
         Send a position update to the server.
 
@@ -662,13 +697,28 @@ class Bot:
             yaw: Horizontal rotation (degrees).
             pitch: Vertical rotation (degrees).
         """
+        from mindpy.bot.api import coerce_position
+
+        if len(args) >= 5:
+            pos = coerce_position(args[0], args[1], args[2])
+            yaw = float(args[3])
+            pitch = float(args[4])
+        else:
+            pos = coerce_position(*args)
+        x, y, z = pos.x, pos.y, pos.z
+
         if not self.state.connected or self._connection is None:
+            self.state.x = x
+            self.state.y = y
+            self.state.z = z
+            self.state.yaw = yaw
+            self.state.pitch = pitch
+            self.movement.set_position(self._position_type(x, y, z))
             return
 
         from mindpy.protocol.codec import ProtocolRegistry
         from mindpy.protocol.packets import PacketDirection
         from mindpy.protocol.states import ConnectionState
-
         codec = ProtocolRegistry.get(self.protocol_version)
         for _pid in (0x1B, 0x18, 0x17, 0x15, 0x12, 0x11, 0x06):
             cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.SERVERBOUND, _pid)
@@ -698,9 +748,12 @@ class Bot:
         self.state.pitch = pitch
         self.movement.set_position(self._position_type(x, y, z))
 
-    async def walk_to(self, x: float, y: float, z: float, timeout: float = 30.0) -> bool:
+    async def walk_to(self, *args: Any, timeout: float = 30.0) -> bool:
         """Navigate to a position using the local movement controller."""
-        target = self._position_type(x, y, z)
+        from mindpy.bot.api import coerce_position
+
+        target = coerce_position(*args)
+        x, y, z = target.x, target.y, target.z
         reached = await self.movement.move_to(target, timeout=timeout)
         if reached:
             self.state.x = x
@@ -709,14 +762,12 @@ class Bot:
             await self.move_to(x, y, z, self.state.yaw, self.state.pitch)
         return reached
 
-    async def look_at(self, x: float, y: float, z: float) -> None:
+    async def look_at(self, *args: Any) -> None:
         """Rotate the bot to face a world coordinate."""
-        dx = x - self.state.x
-        dy = y - self.state.y
-        dz = z - self.state.z
-        distance_xz = (dx * dx + dz * dz) ** 0.5
-        yaw = -math.degrees(math.atan2(dx, dz))
-        pitch = -math.degrees(math.atan2(dy, distance_xz))
+        from mindpy.bot.api import coerce_position, yaw_pitch_to
+
+        target = coerce_position(*args)
+        yaw, pitch = yaw_pitch_to(target, self.player.position)
         await self.move_to(self.state.x, self.state.y, self.state.z, yaw, pitch)
 
     async def look(self, yaw: float, pitch: float) -> None:
@@ -763,7 +814,7 @@ class Bot:
         self.logger.debug("Swinging hand")
         await asyncio.sleep(0)
 
-    async def goto(self, x: float, y: float, z: float, timeout: float = 30.0) -> bool:
+    async def goto(self, *args: Any, timeout: float = 30.0) -> bool:
         """
         Navigate to a position using pathfinding.
 
@@ -774,25 +825,19 @@ class Bot:
         Returns:
             True if reached, False if failed
         """
-        from mindpy.navigation.movement import Position
+        from mindpy.bot.api import coerce_position
 
-        start = Position(self.state.x, self.state.y, self.state.z)
-        goal = Position(x, y, z)
+        goal = coerce_position(*args)
 
-        # Use pathfinding to find a path
-        path = await self.pathfinder.find_path(
-            start,
-            goal,
-            is_walkable=lambda pos: self.blocks.is_walkable(pos),
-        )
+        path = await self.navigation.find_path(goal)
 
         if not path:
-            self.logger.warning(f"No path found to ({x}, {y}, {z})")
+            self.logger.warning(f"No path found to ({goal.x}, {goal.y}, {goal.z})")
             return False
 
-        # Follow the path
-        for position in path[1:]:  # Skip starting position
-            reached = await self.walk_to(position.x, position.y, position.z, timeout / len(path))
+        per_step_timeout = timeout / max(len(path), 1)
+        for position in path[1:] or path:
+            reached = await self.walk_to(position, timeout=per_step_timeout)
             if not reached:
                 return False
 
@@ -808,30 +853,24 @@ class Bot:
 
     def find_entities_by_name(self, name: str) -> list:
         """Find entities by name."""
-        return [e for e in self.entities._entities.values() if e.name == name]
+        return self.entities.find_by_name(name)
 
     def find_entities_by_type(self, entity_type: str) -> list:
         """Find entities by type."""
-        from mindpy.world.entities import EntityType
-
         try:
-            et = EntityType(entity_type)
-            return self.entities.get_entities_by_type(et)
-        except ValueError:
+            return self.entities.find_by_type(entity_type)
+        except (KeyError, ValueError):
             return []
 
     def get_nearby_entities(self, radius: float = 20.0) -> list:
         """Get all entities within a radius."""
-        from mindpy.navigation.movement import Position
-
-        pos = Position(self.state.x, self.state.y, self.state.z)
-        return self.entities.find_entities_in_radius(pos, radius)
+        return self.entities.nearby(self.player.position, radius)
 
     # ------------------------------------------------------------------
     # Block Interaction
     # ------------------------------------------------------------------
 
-    async def break_block(self, x: float, y: float, z: float) -> bool:
+    async def break_block(self, *args: Any) -> bool:
         """
         Break a block at the given position.
 
@@ -841,9 +880,9 @@ class Bot:
         Returns:
             True if successful
         """
-        return await self.dig(x, y, z)
+        return await self.dig(*args)
 
-    async def place(self, x: float, y: float, z: float, block_type: str) -> bool:
+    async def place(self, *args: Any) -> bool:
         """
         Place a block at the given position.
 
@@ -854,9 +893,13 @@ class Bot:
         Returns:
             True if successful
         """
-        return await self.place_block(x, y, z, block_type)
+        if len(args) == 2:
+            return await self.place_block(args[1], args[0])
+        if len(args) == 4:
+            return await self.place_block(args[0], args[1], args[2], args[3])
+        raise TypeError("expected place(position, block_type) or place(x, y, z, block_type)")
 
-    async def use(self, x: float, y: float, z: float) -> bool:
+    async def _use_block(self, *args: Any) -> bool:
         """
         Use (right-click) a block at the given position.
 
@@ -866,8 +909,10 @@ class Bot:
         Returns:
             True if successful
         """
-        # This would send the appropriate use block packet
-        self.logger.debug(f"Using block at ({x}, {y}, {z})")
+        from mindpy.bot.api import coerce_position
+
+        pos = coerce_position(*args)
+        self.logger.debug(f"Using block at ({pos.x}, {pos.y}, {pos.z})")
         await asyncio.sleep(0)
         return True
 
@@ -885,13 +930,15 @@ class Bot:
         Returns:
             True if a tool was equipped
         """
-        from mindpy.inventory.inventory import ItemStack
-
         # Find all tools in inventory
         tools = []
         for slot in range(36):
             item = self.inventory.get_player_inventory().get_item(slot)
-            if item and ("pickaxe" in item.item_id or "shovel" in item.item_id or "axe" in item.item_id):
+            if item and (
+                "pickaxe" in item.item_id
+                or "shovel" in item.item_id
+                or "axe" in item.item_id
+            ):
                 tools.append(item)
 
         if not tools:
@@ -912,8 +959,6 @@ class Bot:
         Returns:
             True if a weapon was equipped
         """
-        from mindpy.inventory.inventory import ItemStack
-
         # Find weapons (swords, axes)
         weapons = []
         for slot in range(36):
@@ -1090,7 +1135,11 @@ class Bot:
             # Brief pause
             await asyncio.sleep(1.0)
 
-    async def guard(self, position: tuple[float, float, float] | None = None, radius: float = 10.0) -> None:
+    async def guard(
+        self,
+        position: tuple[float, float, float] | None = None,
+        radius: float = 10.0,
+    ) -> None:
         """
         Guard a specific position or current location.
 
@@ -1107,7 +1156,9 @@ class Bot:
         while self.state.connected:
             # Check for hostile entities
             hostiles = self.entities.get_hostile_entities()
-            nearby_hostiles = [e for e in hostiles if e.distance_to(self._position_type(x, y, z)) < radius]
+            nearby_hostiles = [
+                e for e in hostiles if e.distance_to(self._position_type(x, y, z)) < radius
+            ]
 
             if nearby_hostiles:
                 target = nearby_hostiles[0]
@@ -1183,7 +1234,7 @@ class Bot:
         Returns:
             Task object
         """
-        return asyncio.create_task(coro, name=f"mindpy-bot-task-{self.bot_id}")
+        return self._tasks.create(coro, name=f"mindpy-bot-task-{self.bot_id}")
 
     async def wait_for(self, coro, timeout: float | None = None):
         """
@@ -1200,9 +1251,13 @@ class Bot:
             return await asyncio.wait_for(coro, timeout=timeout)
         return await coro
 
-    async def follow(self, entity_id: str, distance: float = 3.0) -> bool:
+    async def follow(self, entity_id: Any, distance: float = 3.0) -> bool:
         """Move near a tracked entity."""
-        entity = self.entities.get_entity(entity_id)
+        entity = (
+            entity_id
+            if hasattr(entity_id, "position")
+            else self.entities.get_entity(str(entity_id))
+        )
         if entity is None:
             return False
         current = self._position_type(self.state.x, self.state.y, self.state.z)
@@ -1210,11 +1265,15 @@ class Bot:
             return True
         return await self.walk_to(entity.position.x, entity.position.y, entity.position.z)
 
-    async def dig(self, x: float, y: float, z: float) -> bool:
+    async def dig(self, *args: Any) -> bool:
         """Mine a block at a position and update local block cache on success."""
+        from mindpy.bot.api import coerce_position
         from mindpy.mining import BlockTarget
 
-        position = self._position_type(x, y, z)
+        if len(args) == 1 and hasattr(args[0], "position"):
+            position = coerce_position(args[0].position)
+        else:
+            position = coerce_position(*args)
         block = self.blocks.get_block(position)
         target = BlockTarget(
             position=position,
@@ -1224,21 +1283,58 @@ class Bot:
         success = await self.miner.mine_block(target, self.inventory.get_held_item())
         if success:
             self.blocks.remove_block(position)
+            await self.event_bus.publish(
+                Event(
+                    event_type=EventTypes.BLOCK_BROKEN,
+                    data={
+                        "position": (position.x, position.y, position.z),
+                        "block": target.block_type,
+                    },
+                    source="bot",
+                )
+            )
         return success
 
-    async def place_block(self, x: float, y: float, z: float, item_id: str) -> bool:
+    async def place_block(self, *args: Any) -> bool:
         """Place a block in the local world cache if the item is available."""
+        from mindpy.bot.api import coerce_position, normalize_identifier
+        from mindpy.world.block_registry import get_block_registry
+
+        if len(args) == 2:
+            position = coerce_position(args[0])
+            item_id = str(args[1])
+        elif len(args) == 4:
+            position = coerce_position(args[0], args[1], args[2])
+            item_id = str(args[3])
+        else:
+            raise TypeError(
+                "expected place_block(position, item_id) or place_block(x, y, z, item_id)"
+            )
+        item_id = normalize_identifier(item_id)
         if not self.inventory.has_item(item_id, 1):
             return False
         self.inventory.get_player_inventory().remove_item(item_id, 1)
-        self.blocks.set_block_state(self._position_type(x, y, z), 1)
+        info = get_block_registry().get_by_name(item_id)
+        self.blocks.set_block_state(position, info.state_id if info else 1)
+        await self.event_bus.publish(
+            Event(
+                event_type=EventTypes.BLOCK_PLACED,
+                data={"position": (position.x, position.y, position.z), "block": item_id},
+                source="bot",
+            )
+        )
         return True
 
-    async def attack(self, entity_id: str) -> bool:
+    async def attack(self, entity_id: Any) -> bool:
         """Mark an attack against a tracked entity and publish an event."""
-        entity = self.entities.get_entity(entity_id)
+        entity = (
+            entity_id
+            if hasattr(entity_id, "entity_id")
+            else self.entities.get_entity(str(entity_id))
+        )
         if entity is None:
             return False
+        entity_id = entity.entity_id
         await self.event_bus.publish(
             Event(
                 event_type=EventTypes.ENTITY_DAMAGED,
@@ -1248,7 +1344,7 @@ class Bot:
         )
         return True
 
-    async def equip(self, item_id: str, slot: Any) -> bool:
+    async def equip(self, item_id: str, slot: Any = "main_hand") -> bool:
         """Equip an item from inventory into an equipment slot."""
         from mindpy.inventory import EquipmentSlot, ItemStack
 
@@ -1259,18 +1355,37 @@ class Bot:
         return self.inventory.equip_item(ItemStack(item_id=item.item_id, count=1), equipment_slot)
 
     async def craft(self, recipe_id: str, count: int = 1) -> bool:
-        """Craft an item using the registered crafting recipes."""
-        return await self.crafting.craft(recipe_id, self.inventory.get_player_inventory(), count)
+        """Craft an item by recipe ID or result item ID."""
+        if await self.crafting.craft(recipe_id, self.inventory.get_player_inventory(), count):
+            return True
+        from mindpy.bot.api import normalize_identifier
+
+        return await self.crafting.craft_item(
+            normalize_identifier(recipe_id),
+            self.inventory.get_player_inventory(),
+            count,
+        )
 
     async def withdraw(self, item_id: str, count: int) -> int:
         """Withdraw items from the currently open chest."""
-        return await self.chests.withdraw(item_id, count, self.inventory.get_player_inventory())
+        from mindpy.bot.api import normalize_identifier
+
+        return await self.chests.withdraw(
+            normalize_identifier(item_id),
+            count,
+            self.inventory.get_player_inventory(),
+        )
 
     async def deposit(self, item_id: str | None = None) -> int:
         """Deposit inventory items into the currently open chest."""
-        return await self.chests.deposit_all(self.inventory.get_player_inventory(), item_id)
+        from mindpy.bot.api import normalize_identifier
 
-    async def open_container(self, x: float, y: float, z: float) -> bool:
+        return await self.chests.deposit_all(
+            self.inventory.get_player_inventory(),
+            normalize_identifier(item_id) if item_id is not None else None,
+        )
+
+    def open_container(self, *args: Any):
         """
         Open a container at the given position.
 
@@ -1280,7 +1395,26 @@ class Bot:
         Returns:
             True if successful
         """
-        return await self.chests.open_chest((x, y, z))
+        from mindpy.bot.api import ContainerSession, coerce_position
+
+        pos = coerce_position(*args)
+        return ContainerSession(self, pos)
+
+    async def _open_container_now(self, *args: Any) -> bool:
+        """Open a container immediately for backward-compatible await usage."""
+        from mindpy.bot.api import coerce_position
+
+        pos = coerce_position(*args)
+        opened = await self.chests.open_chest((pos.x, pos.y, pos.z))
+        if opened:
+            await self.event_bus.publish(
+                Event(
+                    event_type=EventTypes.INVENTORY_OPENED,
+                    data={"position": (pos.x, pos.y, pos.z)},
+                    source="bot",
+                )
+            )
+        return opened
 
     async def close_container(self) -> bool:
         """
@@ -1289,7 +1423,12 @@ class Bot:
         Returns:
             True if successful
         """
-        return await self.chests.close_chest()
+        closed = await self.chests.close_chest()
+        if closed:
+            await self.event_bus.publish(
+                Event(event_type=EventTypes.INVENTORY_CLOSED, source="bot")
+            )
+        return closed
 
     # ------------------------------------------------------------------
     # State accessors (backward-compatible)
@@ -1362,8 +1501,8 @@ class Bot:
 
     @property
     def velocity(self) -> tuple[float, float, float]:
-        """Get the bot's velocity (not yet implemented)."""
-        return (0.0, 0.0, 0.0)
+        """Get the bot's velocity."""
+        return (self.state.velocity_x, self.state.velocity_y, self.state.velocity_z)
 
     # ------------------------------------------------------------------
     # Fluent event subscription
@@ -1372,6 +1511,7 @@ class Bot:
     def on(
         self,
         event_type: str,
+        handler: Callable | None = None,
         priority: EventPriority = EventPriority.NORMAL,
     ) -> Callable:
         """
@@ -1379,6 +1519,7 @@ class Bot:
 
         Args:
             event_type: Event type pattern (wildcards supported, e.g. 'player.*').
+            handler: Optional handler for programmatic registration.
             priority: Handler priority (default NORMAL).
 
         Returns:
@@ -1391,10 +1532,14 @@ class Bot:
                 print(event.data['message'])
         """
 
+        resolved_event_type = self._resolve_event_type(event_type)
+
         def decorator(fn: Callable) -> Callable:
-            self.event_bus.subscribe(event_type, fn, priority)
+            self.event_bus.subscribe(resolved_event_type, fn, priority)
             return fn
 
+        if handler is not None:
+            return decorator(handler)
         return decorator
 
     def off(self, event_type: str, handler: Callable) -> None:
@@ -1405,7 +1550,70 @@ class Bot:
             event_type: Event type to unsubscribe from
             handler: Handler function to remove
         """
-        self.event_bus.unsubscribe(event_type, handler)
+        self.event_bus.unsubscribe(self._resolve_event_type(event_type), handler)
+
+    def use_plugin(self, plugin: Any) -> Any:
+        """Install a plugin object against this bot.
+
+        Plugins can expose ``setup(bot)``, ``install(bot)``, or ``on_load(bot)``.
+        Coroutine hooks are scheduled as bot tasks.
+        """
+        result = None
+        for hook_name in ("setup", "install", "on_load"):
+            hook = getattr(plugin, hook_name, None)
+            if hook is None:
+                continue
+            result = hook(self)
+            if asyncio.iscoroutine(result):
+                self.create_task(result)
+            break
+        return plugin
+
+    def use(self, plugin_or_position: Any, *args: Any) -> Any:
+        """Use either a plugin or a block position.
+
+        ``bot.use(MyPlugin())`` installs a plugin. ``await bot.use(pos)`` returns
+        the awaitable block-interaction coroutine.
+        """
+        if not args and (
+            hasattr(plugin_or_position, "setup")
+            or hasattr(plugin_or_position, "install")
+            or callable(getattr(plugin_or_position, "on_load", None))
+        ):
+            return self.use_plugin(plugin_or_position)
+        return self._use_block(plugin_or_position, *args)
+
+    def _resolve_event_type(self, event_type: str) -> str:
+        aliases = {
+            "connect": EventTypes.BOT_CONNECTED,
+            "connected": EventTypes.BOT_CONNECTED,
+            "disconnect": EventTypes.BOT_DISCONNECTED,
+            "disconnected": EventTypes.BOT_DISCONNECTED,
+            "spawn": EventTypes.BOT_SPAWNED,
+            "respawn": EventTypes.PLAYER_RESPAWN,
+            "death": EventTypes.BOT_DIED,
+            "chat": EventTypes.CHAT_MESSAGE,
+            "whisper": "chat.whisper",
+            "command": "chat.command",
+            "health": EventTypes.BOT_HEALTH_CHANGED,
+            "hunger": EventTypes.HUNGER_CHANGED,
+            "experience": EventTypes.EXPERIENCE_CHANGED,
+            "inventory": EventTypes.INVENTORY_CHANGED,
+            "equipment": "equipment.changed",
+            "block_change": EventTypes.BLOCK_UPDATED,
+            "chunk_load": EventTypes.CHUNK_LOADED,
+            "chunk_unload": EventTypes.CHUNK_UNLOADED,
+            "entity_spawn": EventTypes.ENTITY_SPAWNED,
+            "entity_remove": EventTypes.ENTITY_DESPAWNED,
+            "movement": EventTypes.BOT_POSITION_CHANGED,
+            "world": EventTypes.WORLD_CHANGED,
+            "dimension": "dimension.changed",
+            "game_mode": "game_mode.changed",
+            "resource_pack": "resource_pack.requested",
+            "error": EventTypes.BOT_ERROR,
+            "kick": "bot.kicked",
+        }
+        return aliases.get(event_type, event_type)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -1426,3 +1634,21 @@ class Bot:
             f"Bot(username={self.username!r}, host={self.host!r}, "
             f"connected={self.state.connected})"
         )
+
+
+class _ConnectDescriptor:
+    """Expose ``bot.connect()`` and ``await Bot.connect(...)`` with one name."""
+
+    def __get__(self, instance: Bot | None, owner: type[Bot]):
+        if instance is not None:
+            return instance._connect
+
+        async def factory(*args: Any, **kwargs: Any) -> Bot:
+            bot = owner(*args, **kwargs)
+            await bot._connect()
+            return bot
+
+        return factory
+
+
+Bot.connect = _ConnectDescriptor()  # type: ignore[method-assign]

@@ -194,6 +194,8 @@ event = await bot.event_bus.wait_for(EventTypes.BOT_SPAWNED, timeout=30.0)
 
 ## Bot API Reference
 
+**Full documentation available at [docs/BOT_API.md](docs/BOT_API.md)**
+
 ### `Bot.__init__`
 
 ```python
@@ -224,6 +226,30 @@ Bot(
 | `bot.get_position()` | `(x, y, z)` tuple |
 | `bot.get_health()` | Current health (0.0–20.0) |
 | `bot.get_hunger()` | Current food level (0–20) |
+
+### High-level API
+
+MindPy provides three levels of abstraction:
+
+**Level 1 - Core API:**
+- Connection, chat, movement, interaction
+- Event system, state access
+- Inventory, world, entities
+
+**Level 2 - Bot Tools:**
+- `bot.goto()` - Pathfinding navigation
+- `bot.mine()` - Resource gathering
+- `bot.craft()` - Crafting operations
+- `bot.attack()` - Combat actions
+- `bot.equip_best_tool()` - Tool selection
+
+**Level 3 - Intelligent Behaviors:**
+- `bot.explore()` - Autonomous exploration
+- `bot.guard()` - Area protection
+- `bot.farm()` - Automated farming
+- `bot.build()` - Construction tasks
+
+See [docs/BOT_API.md](docs/BOT_API.md) for complete API documentation.
 
 ### `BotState` fields
 
@@ -311,6 +337,9 @@ pytest tests/test_protocol.py -v
 # Run with coverage
 pytest --cov=mindpy --cov-report=term-missing
 ```
+
+More test commands and conventions are documented in
+[docs/testing.md](docs/testing.md).
 
 ---
 

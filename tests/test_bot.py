@@ -12,6 +12,8 @@ from mindpy.bot.manager import BotManager
 from mindpy.events import Event, EventBus
 from mindpy.events.event import EventTypes
 from mindpy.protocol.codec import ProtocolRegistry
+from mindpy.protocol.packets import PacketDirection
+from mindpy.protocol.states import ConnectionState
 
 # ---------------------------------------------------------------------------
 # BotState
@@ -228,6 +230,46 @@ class TestBotChat:
 
 
 class TestBotHighLevelApi:
+    @pytest.mark.asyncio
+    async def test_spawn_position_sync_sends_confirm_and_movement_echo(self) -> None:
+        bot = Bot(protocol_version=765)
+        codec = ProtocolRegistry.get(765)
+        position_cls = codec.registry.get(ConnectionState.PLAY, PacketDirection.CLIENTBOUND, 0x3E)
+        assert position_cls is not None
+
+        class FakeConnection:
+            def __init__(self) -> None:
+                self.handlers = {}
+                self.sent = []
+
+            def on_packet(self, packet_class):
+                def decorator(handler):
+                    self.handlers[packet_class] = handler
+                    return handler
+
+                return decorator
+
+            async def send_packet(self, packet):
+                self.sent.append(packet)
+
+        conn = FakeConnection()
+        bot._register_packet_handlers(conn)
+
+        await conn.handlers[position_cls](
+            position_cls(x=10.5, y=64.0, z=-2.25, yaw=90.0, pitch=5.0, teleport_id=42)
+        )
+
+        assert [type(packet).__name__ for packet in conn.sent] == [
+            "TeleportConfirmPacket",
+            "PlayerPositionAndLookServerboundPacket",
+        ]
+        assert conn.sent[0].teleport_id == 42
+        assert conn.sent[1].packet_id == 0x18
+        assert conn.sent[1].x == 10.5
+        assert conn.sent[1].y == 64.0
+        assert conn.sent[1].z == -2.25
+        assert bot.get_position() == (10.5, 64.0, -2.25)
+
     @pytest.mark.asyncio
     async def test_walk_to_updates_state(self) -> None:
         bot = Bot()

@@ -43,10 +43,14 @@ class Entity:
     entity_id: str
     entity_type: EntityType
     position: Position
+    uuid: str | None = None
+    velocity: Position | None = None
+    rotation: tuple[float, float] = (0.0, 0.0)
     health: float = 20.0
     max_health: float = 20.0
     name: str | None = None
     custom_name: str | None = None
+    metadata: dict | None = None
     is_hostile: bool = False
     first_seen: datetime = None
     last_seen: datetime = None
@@ -56,6 +60,10 @@ class Entity:
             self.first_seen = datetime.now(UTC)
         if self.last_seen is None:
             self.last_seen = datetime.now(UTC)
+        if self.velocity is None:
+            self.velocity = Position(0.0, 0.0, 0.0)
+        if self.metadata is None:
+            self.metadata = {}
 
         # Set hostile based on type
         if self.entity_type in [
@@ -81,7 +89,21 @@ class Entity:
 
     def distance_to(self, other: Position) -> float:
         """Calculate distance to a position."""
+        if hasattr(other, "player"):
+            other = other.player.position
+        elif hasattr(other, "position") and not isinstance(other, Position):
+            other = other.position
         return self.position.distance_to(other)
+
+    @property
+    def id(self) -> str:
+        """Public entity identifier alias."""
+        return self.entity_id
+
+    @property
+    def type(self) -> str:
+        """Entity type as a string."""
+        return self.entity_type.value
 
     def __repr__(self) -> str:
         name = self.name or self.custom_name or self.entity_type.value
@@ -156,6 +178,27 @@ class EntityManager:
         """
         return self._entities.get(entity_id)
 
+    def __getitem__(self, entity_id: str) -> Entity:
+        return self._entities[entity_id]
+
+    def __contains__(self, entity_id: object) -> bool:
+        return entity_id in self._entities
+
+    def __iter__(self):
+        return iter(self._entities.values())
+
+    def __len__(self) -> int:
+        return len(self._entities)
+
+    def values(self):
+        return self._entities.values()
+
+    def keys(self):
+        return self._entities.keys()
+
+    def items(self):
+        return self._entities.items()
+
     def update_entity_position(self, entity_id: str, position: Position) -> bool:
         """
         Update an entity's position.
@@ -186,6 +229,39 @@ class EntityManager:
         """
         entity_ids = self._entities_by_type.get(entity_type, [])
         return [self._entities[eid] for eid in entity_ids if eid in self._entities]
+
+    def nearby(
+        self,
+        position: Position | None = None,
+        radius: float = 20.0,
+        entity_type: EntityType | str | None = None,
+    ) -> list[Entity]:
+        """Return entities near ``position``."""
+        if position is None:
+            position = Position(0.0, 0.0, 0.0)
+        resolved_type = self._resolve_type(entity_type) if entity_type is not None else None
+        return self.find_entities_in_radius(position, radius, resolved_type)
+
+    def find_by_name(self, name: str) -> list[Entity]:
+        """Find entities by display, profile, or custom name."""
+        return [
+            entity
+            for entity in self._entities.values()
+            if name in {entity.name, entity.custom_name}
+        ]
+
+    def find_by_type(self, entity_type: EntityType | str) -> list[Entity]:
+        """Find entities by type."""
+        return self.get_entities_by_type(self._resolve_type(entity_type))
+
+    def _resolve_type(self, entity_type: EntityType | str) -> EntityType:
+        if isinstance(entity_type, EntityType):
+            return entity_type
+        value = entity_type.removeprefix("minecraft:")
+        try:
+            return EntityType(value)
+        except ValueError:
+            return EntityType[value.upper()]
 
     def get_hostile_entities(self) -> list[Entity]:
         """Get all hostile entities."""

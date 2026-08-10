@@ -32,6 +32,9 @@ class ItemStack:
     max_count: int = 64
     display_name: str = ""
     nbt: dict | None = None
+    slot: int | None = None
+    durability: int | None = None
+    components: dict | None = None
 
     def __post_init__(self):
         """Validate item stack after initialization."""
@@ -39,7 +42,19 @@ class ItemStack:
             self.display_name = self.item_id
         if self.nbt is None:
             self.nbt = {}
+        if self.components is None:
+            self.components = {}
         self.count = max(0, min(self.count, self.max_count))
+
+    @property
+    def id(self) -> str:
+        """Protocol item identifier."""
+        return self.item_id
+
+    @property
+    def name(self) -> str:
+        """Item identifier without the ``minecraft:`` namespace."""
+        return self.item_id.removeprefix("minecraft:")
 
     def add(self, amount: int) -> int:
         """
@@ -126,6 +141,9 @@ class ItemStack:
             max_count=self.max_count,
             display_name=self.display_name,
             nbt=self.nbt.copy(),
+            slot=self.slot,
+            durability=self.durability,
+            components=self.components.copy(),
         )
 
     def __repr__(self) -> str:
@@ -211,6 +229,22 @@ class Inventory:
             Slot or None if invalid index
         """
         return self._slots.get(slot_index)
+
+    @property
+    def slots(self) -> dict[int, Slot]:
+        """Return the inventory slot mapping."""
+        return self._slots
+
+    @property
+    def items(self) -> list[ItemStack]:
+        """Return all non-empty item stacks."""
+        results: list[ItemStack] = []
+        for index, slot in self._slots.items():
+            item = slot.get_item()
+            if item is not None:
+                item.slot = index
+                results.append(item)
+        return results
 
     def set_slot(self, slot_index: int, item_stack: ItemStack | None) -> bool:
         """

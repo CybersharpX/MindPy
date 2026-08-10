@@ -27,6 +27,25 @@ class InventoryManager:
         """Get the player's main inventory."""
         return self._player_inventory
 
+    @staticmethod
+    def _normalize_item_id(item_id: str) -> str:
+        return item_id if ":" in item_id else f"minecraft:{item_id}"
+
+    @property
+    def slots(self) -> dict[int, object]:
+        """Player inventory slots keyed by slot index."""
+        return self._player_inventory.slots
+
+    @property
+    def items(self) -> list[ItemStack]:
+        """Non-empty player inventory item stacks."""
+        return self._player_inventory.items
+
+    @property
+    def held_item(self) -> ItemStack | None:
+        """Item currently held in the main hand."""
+        return self.get_held_item()
+
     def get_equipment(self, slot: EquipmentSlot) -> ItemStack | None:
         """
         Get equipment in a specific slot.
@@ -119,6 +138,29 @@ class InventoryManager:
             return True
         return False
 
+    async def select(self, slot_index: int) -> bool:
+        """Select a hotbar slot asynchronously."""
+        return self.select_hotbar_slot(slot_index)
+
+    async def drop(self, slot_index: int, count: int | None = None) -> ItemStack | None:
+        """Drop some or all items from a player inventory slot."""
+        item = self._player_inventory.get_item(slot_index)
+        if item is None:
+            return None
+        if count is None or count >= item.count:
+            return self._player_inventory.get_slot(slot_index).clear()
+        return item.split(count)
+
+    async def drop_item(self, item_id: str, count: int = 1) -> int:
+        """Drop a number of items by identifier."""
+        normalized = self._normalize_item_id(item_id)
+        remaining, _ = self._player_inventory.remove_item(normalized, count)
+        return count - remaining
+
+    async def move(self, source_slot: int, target_slot: int) -> bool:
+        """Move/swap two inventory slots."""
+        return self._player_inventory.swap_slots(source_slot, target_slot)
+
     def get_selected_hotbar_slot(self) -> int:
         """Get the currently selected hotbar slot."""
         return self._selected_hotbar_slot
@@ -145,13 +187,18 @@ class InventoryManager:
         Returns:
             Total count
         """
-        total = self._player_inventory.count_item(item_id)
+        normalized = self._normalize_item_id(item_id)
+        total = self._player_inventory.count_item(normalized)
 
         for item in self._equipment.values():
-            if item and item.item_id == item_id:
+            if item and item.item_id == normalized:
                 total += item.count
 
         return total
+
+    def count(self, item_id: str) -> int:
+        """Count matching items across inventory and equipment."""
+        return self.count_item(item_id)
 
     def has_item(self, item_id: str, count: int = 1) -> bool:
         """
@@ -166,6 +213,10 @@ class InventoryManager:
         """
         return self.count_item(item_id) >= count
 
+    def contains(self, item_id: str, count: int = 1) -> bool:
+        """Return True when the inventory contains at least ``count`` items."""
+        return self.has_item(item_id, count)
+
     def find_item(self, item_id: str) -> ItemStack | None:
         """
         Find an item across all inventories.
@@ -177,16 +228,21 @@ class InventoryManager:
             Item stack or None
         """
         # Check player inventory
-        slot = self._player_inventory.find_item(item_id)
+        normalized = self._normalize_item_id(item_id)
+        slot = self._player_inventory.find_item(normalized)
         if slot is not None:
             return self._player_inventory.get_item(slot)
 
         # Check equipment
         for item in self._equipment.values():
-            if item and item.item_id == item_id:
+            if item and item.item_id == normalized:
                 return item
 
         return None
+
+    def find(self, item_id: str) -> ItemStack | None:
+        """Find the first item stack matching an identifier."""
+        return self.find_item(item_id)
 
     def get_armor_rating(self) -> int:
         """

@@ -168,3 +168,23 @@ class TestTaskManager:
         assert "total" in stats
         assert "pending" in stats
         assert "running" in stats
+
+    @pytest.mark.unit
+    async def test_suspend_and_resume_basetask_uses_saved_checkpoint(self, task_manager):
+        """Suspended executable tasks can be resumed from their stored TaskData checkpoint."""
+        from mindpy.tasks import BaseTask
+
+        class CheckpointTask(BaseTask):
+            async def execute(self, context):
+                return "completed"
+
+        task = CheckpointTask(task_type="checkpoint", description="Checkpoint task")
+        task.data.update_progress(0.4)
+        task_id = await task_manager.submit_task(task)
+
+        assert await task_manager.suspend_task(task_id) is True
+        assert task.status == TaskStatus.SUSPENDED
+
+        assert await task_manager.resume_task(task_id) is True
+        assert task.status == TaskStatus.RUNNING
+        assert task.data.checkpoint == {"progress": 0.4, "metadata": {}}
