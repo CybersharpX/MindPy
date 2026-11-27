@@ -2,6 +2,8 @@
 
 # MindPy
 
+**Deprecated library** : this library is a simple example of Bot development and works well for the simple cases, you can study its code. However if you need something more robust, we advise to use [https://github.com/Karang/mineflayer-pathfinder](https://github.com/CybersharpX/Leafish) instead
+
 **A Python-first, asyncio-native framework for building intelligent Minecraft bots.**
 
 [![CI](https://github.com/CybersharpX/MindPy/actions/workflows/ci.yml/badge.svg)](https://github.com/CybersharpX/MindPy/actions)
